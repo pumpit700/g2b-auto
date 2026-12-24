@@ -49,9 +49,10 @@ def connect_gsheet():
     sh = gc.open(SPREADSHEET_NAME)
     return sh
 
-def get_or_create_ws(sh, title, rows=200, cols=20):
+def get_or_create_clean_ws(sh, title, rows=200, cols=20):
     try:
-        return sh.worksheet(title)
+        ws = sh.worksheet(title)
+        return ws
     except gspread.WorksheetNotFound:
         return sh.add_worksheet(title=title, rows=rows, cols=cols)
 
@@ -110,10 +111,8 @@ def load_and_sync_favorites_gsheet(sh):
                 if key:
                     r["고유키"] = key
                     fav_records.append(r)
-    except gspread.WorksheetNotFound:
+    except Exception:
         pass
-    except Exception as e:
-        print(f"   [찜 시트 읽기 안내]: {e}")
 
     existing_keys = {str(r.get("고유키", "")) for r in fav_records if r.get("고유키")}
     newly_added = 0
@@ -184,7 +183,7 @@ def load_watchlist_keywords_gsheet(sh):
     return []
 
 # ==========================================
-# 구글 시트 서식 적용 (테이블/typed columns 충돌 제거)
+# 구글 시트 서식 적용 (깔끔한 일반 표 + 찜 열만 드롭다운)
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
@@ -206,27 +205,29 @@ RGB_BORDER = hex_to_rgb("D9D9D9")
 
 def get_col_width_px(col_name):
     if col_name == "찜":
-        return 52
+        return 56
+    if col_name in ("사업분야", "세부분류"):
+        return 145
     if any(k in col_name for k in ("품명", "사업명", "공고명")):
-        return 360
+        return 380
     if "비고" in col_name:
         return 300
     if "추적키워드" in col_name:
         return 200
     if any(k in col_name for k in ("기관", "낙찰업체")):
-        return 190
+        return 200
     if "번호" in col_name:
-        return 155
+        return 160
     if any(k in col_name for k in ("예산", "추정가격", "금액")):
-        return 135
+        return 140
     if any(k in col_name for k in ("일자", "일시", "마감", "찜한일시")):
-        return 155
+        return 160
     if "링크" in col_name:
-        return 125
-    return 115
+        return 135
+    return 125
 
 def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
-    ws = get_or_create_ws(sh, sheet_name, rows=max(len(df) + 10, 50), cols=max(len(df.columns) + 2, 10))
+    ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, 50), cols=max(len(df.columns) + 2, 10))
     ws.clear()
 
     headers = list(df.columns)
@@ -264,11 +265,11 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
         }
     })
 
-    # 2) 행 높이 (헤더 34px, 데이터 28px)
+    # 2) 행 높이 (헤더 36px, 데이터 30px)
     requests_body.append({
         "updateDimensionProperties": {
             "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
-            "properties": {"pixelSize": 34},
+            "properties": {"pixelSize": 36},
             "fields": "pixelSize",
         }
     })
@@ -276,12 +277,12 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
         requests_body.append({
             "updateDimensionProperties": {
                 "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": num_rows},
-                "properties": {"pixelSize": 28},
+                "properties": {"pixelSize": 30},
                 "fields": "pixelSize",
             }
         })
 
-    # 3) 열 너비 자동 설정
+    # 3) 열 너비 넉넉하게 자동 설정
     for ci, col_name in enumerate(headers):
         requests_body.append({
             "updateDimensionProperties": {
@@ -291,7 +292,7 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
             }
         })
 
-    # 4) 헤더 서식 (남색 배경 + 흰색 굵은 글씨 + 가운데 정렬)
+    # 4) 헤더 서식
     requests_body.append({
         "repeatCell": {
             "range": {
@@ -318,7 +319,7 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
         }
     })
 
-    # 5) 본문 기본 서식 (세로 가운데, 줄바꿈)
+    # 5) 본문 기본 서식
     if num_rows > 1:
         requests_body.append({
             "repeatCell": {
@@ -341,7 +342,6 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
             }
         })
 
-        # 열별 정렬 / 금액 콤마
         for ci, col_name in enumerate(headers):
             fmt = {}
             fields = []
@@ -370,7 +370,6 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
                 }
             })
 
-        # 찜한 행(★) & 본공고 행 배경 하이라이트
         fav_idx = headers.index("찜") if "찜" in headers else None
         stage_idx = headers.index("현재단계") if "현재단계" in headers else None
         for ri in range(1, num_rows):
@@ -425,41 +424,77 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
     try:
         sh.batch_update({"requests": requests_body})
     except Exception as e:
-        print(f"   [{sheet_name}] 일부 서식 적용 건너뜀: {e}")
+        print(f"   [{sheet_name}] 서식 적용 안내: {e}")
+
+    # 7) 찜 열에만 별(★) 드롭다운 별도 적용 (테이블 해제된 시트에서 정상 작동)
+    if add_fav_dropdown and "찜" in headers and num_rows > 1:
+        fav_idx = headers.index("찜")
+        try:
+            sh.batch_update({
+                "requests": [{
+                    "setDataValidation": {
+                        "range": {
+                            "sheetId": sid,
+                            "startRowIndex": 1,
+                            "endRowIndex": num_rows,
+                            "startColumnIndex": fav_idx,
+                            "endColumnIndex": fav_idx + 1,
+                        },
+                        "rule": {
+                            "condition": {
+                                "type": "ONE_OF_LIST",
+                                "values": [{"userEnteredValue": "★"}],
+                            },
+                            "showCustomUi": True,
+                            "strict": False,
+                        },
+                    }
+                }]
+            })
+        except Exception as e:
+            print(f"   [{sheet_name}] 찜 드롭다운 건너뜀(테이블 해제 필요): {e}")
 
 # ==========================================
-# 나라장터 API 호출 및 분류
+# 나라장터 API 호출 (최대 3페이지 수집으로 5일치 누락 방지)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
-def fetch_g2b_api(base_url, api_path, category_name, extra_params=None):
+def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_pages=3):
     url = f"{base_url}/{api_path}"
-    params = {
-        "serviceKey": UNQUOTED_KEY,
-        "numOfRows": "999",
-        "pageNo": "1",
-        "inqryDiv": "1",
-        "inqryBgnDt": start_dt,
-        "inqryEndDt": end_dt,
-        "type": "json",
-    }
-    if extra_params:
-        params.update(extra_params)
-    try:
-        res = HTTP_SESSION.get(url, params=params, timeout=10)
-        data = res.json()
-        header = data.get("response", {}).get("header", {})
-        if header.get("resultCode") != "00":
-            return []
-        items = data.get("response", {}).get("body", {}).get("items", [])
-        if isinstance(items, dict):
-            items = [items]
-        for item in items:
-            item["업무구분"] = category_name
-        return items
-    except Exception as e:
-        print(f"   [{category_name}] 수집 지연/생략: {e}")
-        return []
+    all_items = []
+    for page in range(1, max_pages + 1):
+        params = {
+            "serviceKey": UNQUOTED_KEY,
+            "numOfRows": "999",
+            "pageNo": str(page),
+            "inqryDiv": "1",
+            "inqryBgnDt": start_dt,
+            "inqryEndDt": end_dt,
+            "type": "json",
+        }
+        if extra_params:
+            params.update(extra_params)
+        try:
+            res = HTTP_SESSION.get(url, params=params, timeout=12)
+            data = res.json()
+            header = data.get("response", {}).get("header", {})
+            if header.get("resultCode") != "00":
+                break
+            body = data.get("response", {}).get("body", {})
+            items = body.get("items", [])
+            if not items:
+                break
+            if isinstance(items, dict):
+                items = [items]
+            for item in items:
+                item["업무구분"] = category_name
+            all_items.extend(items)
+            if len(items) < 999:
+                break
+        except Exception as e:
+            print(f"   [{category_name}] {page}p 수집 지연/생략: {e}")
+            break
+    return all_items
 
 keywords = (
     "방송", "음향", "영상", "ICT", "네트워크", "서버", "인프라", "장비", "기자재", "구축",
@@ -544,7 +579,7 @@ df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
 watch_keywords = load_watchlist_keywords_gsheet(sh)
 
 t1 = time.time()
-print("1. 나라장터 API 동시 수집 중...")
+print("1. 나라장터 API 동시 수집 중 (다중 페이지)...")
 plan_base = "https://apis.data.go.kr/1230000/ao/OrderPlanSttusService"
 plan_extra = {"orderBgnYm": start_ym, "orderEndYm": end_ym}
 prespec_base = "https://apis.data.go.kr/1230000/ao/HrcspSsstndrdInfoService"
@@ -552,18 +587,18 @@ bid_base = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02"
 scs_base = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
 
 tasks = {
-    "plan_thng": (plan_base, "getOrderPlanSttusListThng", "물품", plan_extra),
-    "plan_servc": (plan_base, "getOrderPlanSttusListServc", "용역", plan_extra),
-    "plan_frgcpt": (plan_base, "getOrderPlanSttusListFrgcpt", "외자", plan_extra),
-    "pre_thng": (prespec_base, "getPublicPrcureThngInfoThng", "물품", None),
-    "pre_servc": (prespec_base, "getPublicPrcureThngInfoServc", "용역", None),
-    "pre_frgcpt": (prespec_base, "getPublicPrcureThngInfoFrgcpt", "외자", None),
-    "bid_thng": (bid_base, "getBidPblancListInfoThng02", "물품", None),
-    "bid_servc": (bid_base, "getBidPblancListInfoServc02", "용역", None),
-    "bid_frgcpt": (bid_base, "getBidPblancListInfoFrgcpt02", "외자", None),
-    "scs_thng": (scs_base, "getScsbidListSttusThng", "물품", None),
-    "scs_servc": (scs_base, "getScsbidListSttusServc", "용역", None),
-    "scs_frgcpt": (scs_base, "getScsbidListSttusFrgcpt", "외자", None),
+    "plan_thng": (plan_base, "getOrderPlanSttusListThng", "물품", plan_extra, 3),
+    "plan_servc": (plan_base, "getOrderPlanSttusListServc", "용역", plan_extra, 3),
+    "plan_frgcpt": (plan_base, "getOrderPlanSttusListFrgcpt", "외자", plan_extra, 2),
+    "pre_thng": (prespec_base, "getPublicPrcureThngInfoThng", "물품", None, 3),
+    "pre_servc": (prespec_base, "getPublicPrcureThngInfoServc", "용역", None, 3),
+    "pre_frgcpt": (prespec_base, "getPublicPrcureThngInfoFrgcpt", "외자", None, 2),
+    "bid_thng": (bid_base, "getBidPblancListInfoThng02", "물품", None, 3),
+    "bid_servc": (bid_base, "getBidPblancListInfoServc02", "용역", None, 3),
+    "bid_frgcpt": (bid_base, "getBidPblancListInfoFrgcpt02", "외자", None, 2),
+    "scs_thng": (scs_base, "getScsbidListSttusThng", "물품", None, 4),
+    "scs_servc": (scs_base, "getScsbidListSttusServc", "용역", None, 4),
+    "scs_frgcpt": (scs_base, "getScsbidListSttusFrgcpt", "외자", None, 2),
 }
 
 results_map = {}
@@ -806,9 +841,9 @@ df_fav_out = (
 )
 df_aw_out = df_awards if not df_awards.empty else pd.DataFrame([{"공고번호": "최근 5일 내 타겟 낙찰결과 없음"}])
 
-write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=False)
-write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=False)
-write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=False)
+write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=True)
+write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=True)
+write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=True)
 write_and_style_sheet(sh, "4. 관심사업", df_track, add_fav_dropdown=False)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, add_fav_dropdown=False)
 write_and_style_sheet(sh, "6. 낙찰결과", df_aw_out, add_fav_dropdown=False)
