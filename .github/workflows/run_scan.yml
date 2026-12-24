@@ -19,7 +19,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install requests google-api-python-client google-auth google-genai gspread pandas
+          pip install requests google-api-python-client google-auth google-genai google-generativeai gspread pandas openpyxl python-dotenv urllib3
 
       - name: Run G2B scanner
         env:
