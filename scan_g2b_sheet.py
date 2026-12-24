@@ -184,7 +184,7 @@ def load_watchlist_keywords_gsheet(sh):
     return []
 
 # ==========================================
-# 구글 시트 서식 적용 (scan.py 스타일 완벽 이식)
+# 구글 시트 서식 적용 (scan.py 스타일 완벽 이식, 필터 충돌 제거)
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
@@ -253,7 +253,7 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
     sid = ws.id
     requests_body = []
 
-    # 1) 1행 틀 고정 & 기본 필터
+    # 1) 1행 틀 고정 (setBasicFilter는 기존 테이블 충돌 방지를 위해 제거)
     requests_body.append({
         "updateSheetProperties": {
             "properties": {
@@ -261,19 +261,6 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
                 "gridProperties": {"frozenRowCount": 1},
             },
             "fields": "gridProperties.frozenRowCount",
-        }
-    })
-    requests_body.append({
-        "setBasicFilter": {
-            "filter": {
-                "range": {
-                    "sheetId": sid,
-                    "startRowIndex": 0,
-                    "endRowIndex": num_rows,
-                    "startColumnIndex": 0,
-                    "endColumnIndex": num_cols,
-                }
-            }
         }
     })
 
