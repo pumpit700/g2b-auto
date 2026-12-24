@@ -51,8 +51,7 @@ def connect_gsheet():
 
 def get_or_create_clean_ws(sh, title, rows=200, cols=20):
     try:
-        ws = sh.worksheet(title)
-        return ws
+        return sh.worksheet(title)
     except gspread.WorksheetNotFound:
         return sh.add_worksheet(title=title, rows=rows, cols=cols)
 
@@ -183,7 +182,7 @@ def load_watchlist_keywords_gsheet(sh):
     return []
 
 # ==========================================
-# 구글 시트 서식 적용 (깔끔한 일반 표 + 찜 열만 드롭다운)
+# 구글 시트 서식 적용 (깔끔한 일반 텍스트 + 파란 밑줄 링크)
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
@@ -201,6 +200,7 @@ RGB_WHITE = hex_to_rgb("FFFFFF")
 RGB_HIGHLIGHT = hex_to_rgb("FFF2CC")
 RGB_FAV = hex_to_rgb("FFE699")
 RGB_FAV_TEXT = hex_to_rgb("C00000")
+RGB_LINK = hex_to_rgb("0563C1")
 RGB_BORDER = hex_to_rgb("D9D9D9")
 
 def get_col_width_px(col_name):
@@ -232,13 +232,16 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
 
     headers = list(df.columns)
     values = [headers]
-    for _, row in df.iterrows():
+    link_cells = []
+
+    for ri, (_, row) in enumerate(df.iterrows(), start=1):
         r_vals = []
-        for col in headers:
+        for ci, col in enumerate(headers):
             v = clean_val(row[col])
             if "링크" in col and isinstance(v, str) and v.startswith("http"):
                 label = "공고 바로가기" if "g2b.go.kr/link" in v else "규격서 다운로드"
                 r_vals.append(f'=HYPERLINK("{v}", "{label}")')
+                link_cells.append((ri, ci))
             else:
                 r_vals.append(v)
         values.append(r_vals)
@@ -319,7 +322,7 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
         }
     })
 
-    # 5) 본문 기본 서식
+    # 5) 본문 기본 서식 (링크 열 제외해서 링크 스타일 보호)
     if num_rows > 1:
         requests_body.append({
             "repeatCell": {
@@ -367,6 +370,30 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
                     },
                     "cell": {"userEnteredFormat": fmt},
                     "fields": ",".join(fields),
+                }
+            })
+
+        # 하이퍼링크 파란색 + 밑줄 강제 복원
+        for ri, ci in link_cells:
+            requests_body.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sid,
+                        "startRowIndex": ri,
+                        "endRowIndex": ri + 1,
+                        "startColumnIndex": ci,
+                        "endColumnIndex": ci + 1,
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "textFormat": {
+                                "fontSize": 10,
+                                "foregroundColor": RGB_LINK,
+                                "underline": True,
+                            }
+                        }
+                    },
+                    "fields": "userEnteredFormat.textFormat",
                 }
             })
 
@@ -426,36 +453,8 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
     except Exception as e:
         print(f"   [{sheet_name}] 서식 적용 안내: {e}")
 
-    # 7) 찜 열에만 별(★) 드롭다운 별도 적용 (테이블 해제된 시트에서 정상 작동)
-    if add_fav_dropdown and "찜" in headers and num_rows > 1:
-        fav_idx = headers.index("찜")
-        try:
-            sh.batch_update({
-                "requests": [{
-                    "setDataValidation": {
-                        "range": {
-                            "sheetId": sid,
-                            "startRowIndex": 1,
-                            "endRowIndex": num_rows,
-                            "startColumnIndex": fav_idx,
-                            "endColumnIndex": fav_idx + 1,
-                        },
-                        "rule": {
-                            "condition": {
-                                "type": "ONE_OF_LIST",
-                                "values": [{"userEnteredValue": "★"}],
-                            },
-                            "showCustomUi": True,
-                            "strict": False,
-                        },
-                    }
-                }]
-            })
-        except Exception as e:
-            print(f"   [{sheet_name}] 찜 드롭다운 건너뜀(테이블 해제 필요): {e}")
-
 # ==========================================
-# 나라장터 API 호출 (최대 3페이지 수집으로 5일치 누락 방지)
+# 나라장터 API 호출 (최대 4페이지 수집으로 5일치 누락 방지)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
@@ -830,6 +829,8 @@ if not df_awards.empty:
 # ==========================================
 print("3. 구글 시트(1~6번 탭) 업데이트 및 서식 적용 중...")
 
+FAV_COLS = ["찜", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
+
 df_plan = pd.DataFrame(plan_results if plan_results else [{"사업분야": "수집된 발주계획 없음"}])
 df_pre = pd.DataFrame(prespec_results if prespec_results else [{"사업분야": "수집된 사전규격 없음"}])
 df_bid = pd.DataFrame(bid_results if bid_results else [{"사업분야": "수집된 본규격(본공고) 없음"}])
@@ -837,13 +838,13 @@ df_track = pd.DataFrame(tracking_results if tracking_results else [{"매칭키�
 df_fav_out = (
     df_favorites.drop(columns=["고유키"], errors="ignore")
     if not df_favorites.empty
-    else pd.DataFrame([{"안내": "1~3번 시트의 '찜' 열에서 ★를 선택해두면 다음 실행 때 여기에 누적됩니다."}])
+    else pd.DataFrame(columns=FAV_COLS)
 )
 df_aw_out = df_awards if not df_awards.empty else pd.DataFrame([{"공고번호": "최근 5일 내 타겟 낙찰결과 없음"}])
 
-write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=True)
-write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=True)
-write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=True)
+write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=False)
+write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=False)
+write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=False)
 write_and_style_sheet(sh, "4. 관심사업", df_track, add_fav_dropdown=False)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, add_fav_dropdown=False)
 write_and_style_sheet(sh, "6. 낙찰결과", df_aw_out, add_fav_dropdown=False)
