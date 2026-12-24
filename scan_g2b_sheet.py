@@ -184,7 +184,7 @@ def load_watchlist_keywords_gsheet(sh):
     return []
 
 # ==========================================
-# 구글 시트 서식 적용 (scan.py 스타일 완벽 이식, 필터 충돌 제거)
+# 구글 시트 서식 적용 (테이블/typed columns 충돌 제거)
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
@@ -253,7 +253,7 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
     sid = ws.id
     requests_body = []
 
-    # 1) 1행 틀 고정 (setBasicFilter는 기존 테이블 충돌 방지를 위해 제거)
+    # 1) 1행 틀 고정
     requests_body.append({
         "updateSheetProperties": {
             "properties": {
@@ -402,28 +402,6 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
                     }
                 })
 
-        # 찜(★) 드롭다운 데이터 유효성 검사
-        if add_fav_dropdown and fav_idx is not None:
-            requests_body.append({
-                "setDataValidation": {
-                    "range": {
-                        "sheetId": sid,
-                        "startRowIndex": 1,
-                        "endRowIndex": num_rows,
-                        "startColumnIndex": fav_idx,
-                        "endColumnIndex": fav_idx + 1,
-                    },
-                    "rule": {
-                        "condition": {
-                            "type": "ONE_OF_LIST",
-                            "values": [{"userEnteredValue": "★"}],
-                        },
-                        "showCustomUi": True,
-                        "strict": False,
-                    },
-                }
-            })
-
     # 6) 전체 얇은 테두리
     thin_border = {"style": "SOLID", "color": RGB_BORDER}
     requests_body.append({
@@ -444,7 +422,10 @@ def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
         }
     })
 
-    sh.batch_update({"requests": requests_body})
+    try:
+        sh.batch_update({"requests": requests_body})
+    except Exception as e:
+        print(f"   [{sheet_name}] 일부 서식 적용 건너뜀: {e}")
 
 # ==========================================
 # 나라장터 API 호출 및 분류
@@ -825,9 +806,9 @@ df_fav_out = (
 )
 df_aw_out = df_awards if not df_awards.empty else pd.DataFrame([{"공고번호": "최근 5일 내 타겟 낙찰결과 없음"}])
 
-write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=True)
-write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=True)
-write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=True)
+write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=False)
+write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=False)
+write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=False)
 write_and_style_sheet(sh, "4. 관심사업", df_track, add_fav_dropdown=False)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, add_fav_dropdown=False)
 write_and_style_sheet(sh, "6. 낙찰결과", df_aw_out, add_fav_dropdown=False)
