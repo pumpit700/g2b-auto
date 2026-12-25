@@ -936,8 +936,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             title_str = str(v)
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
             new_badge = '<span class="new-badge">NEW</span>' if is_row_new(row) else ""
-            kw_tag = str(row.get("핵심키워드", "") or "").strip()
-            kw_html = f'<div class="kw-sub">{html.escape(kw_tag)}</div>' if kw_tag else ""
+            kw_html = ""
             if tab_name in ("1. 발주계획", "2. 사전규격"):
                 escaped_js = html.escape(title_str, quote=True)
                 return f'{new_badge}<span class="read-target" data-rid="{row_id}">{html.escape(title_str)}</span><button type="button" class="copy-btn" data-copy="{escaped_js}" onclick="copyText(this)">복사</button>{kw_html}'
