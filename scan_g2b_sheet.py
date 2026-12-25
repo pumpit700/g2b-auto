@@ -18,6 +18,8 @@ DATA_GO_KR_KEY = os.environ.get("DATA_GO_KR_KEY", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GCP_SA_KEY = os.environ.get("GCP_SA_KEY", "")
 SPREADSHEET_NAME = "나라장터_공고_모니터링"
+KOICA_EXCEL_PATH = "koica_plan.xlsx"
+GITHUB_REPO_URL = "https://github.com/pumpit700/g2b-auto"
 # ==========================================
 
 t_start_all = time.time()
@@ -30,17 +32,17 @@ today = datetime.datetime.now(KST)
 # 주말 및 2027년 대한민국 공휴일/대체공휴일 자동 스킵
 # ==========================================
 KR_HOLIDAYS_2027 = {
-    "2027-01-01",  # 신정
-    "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",  # 설날 연휴 및 대체공휴일
-    "2027-03-01",  # 삼일절
-    "2027-05-05",  # 어린이날
-    "2027-05-13",  # 부처님오신날
-    "2027-06-06",  # 현충일
-    "2027-08-15", "2027-08-16",  # 광복절 및 대체공휴일
-    "2027-09-14", "2027-09-15", "2027-09-16",  # 추석 연휴
-    "2027-10-03", "2027-10-04",  # 개천절 및 대체공휴일
-    "2027-10-09", "2027-10-11",  # 한글날 및 대체공휴일
-    "2027-12-25",  # 기독탄신일(크리스마스)
+    "2027-01-01",
+    "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+    "2027-03-01",
+    "2027-05-05",
+    "2027-05-13",
+    "2027-06-06",
+    "2027-08-15", "2027-08-16",
+    "2027-09-14", "2027-09-15", "2027-09-16",
+    "2027-10-03", "2027-10-04",
+    "2027-10-09", "2027-10-11",
+    "2027-12-25",
 }
 
 today_str = today.strftime("%Y-%m-%d")
@@ -118,10 +120,43 @@ def clean_val(v):
     return str(v)
 
 # ==========================================
+# 코이카 발주계획 엑셀(koica_plan.xlsx) 로드
+# ==========================================
+def load_koica_excel():
+    if not os.path.exists(KOICA_EXCEL_PATH):
+        return pd.DataFrame(), []
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(KOICA_EXCEL_PATH, data_only=True)
+        ws = wb.active
+        headers = [str(cell.value or "").strip() for cell in ws[1]]
+        rows = []
+        links_matrix = []
+        for r_idx in range(2, ws.max_row + 1):
+            row_dict = {}
+            row_links = {}
+            has_val = False
+            for c_idx, h in enumerate(headers, start=1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                val = cell.value
+                if val is not None and str(val).strip() != "":
+                    has_val = True
+                row_dict[h] = val
+                if cell.hyperlink and cell.hyperlink.target:
+                    row_links[h] = cell.hyperlink.target
+            if has_val:
+                rows.append(row_dict)
+                links_matrix.append(row_links)
+        return pd.DataFrame(rows), links_matrix
+    except Exception as e:
+        print(f"   [KOICA] 엑셀 로드 안내: {e}")
+        return pd.DataFrame(), []
+
+# ==========================================
 # 구글 시트 서식 적용
 # ==========================================
-CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
-MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
+CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트", "수원국", "입찰구분", "계약방법", "발주예정시기", "나라장터상태")
+MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액", "입찰한도액")
 
 def hex_to_rgb(hex_str):
     h = hex_str.lstrip("#")
@@ -144,7 +179,7 @@ def get_col_width_px(col_name):
         return 56
     if col_name in ("사업분야", "세부분류"):
         return 145
-    if any(k in col_name for k in ("품명", "사업명", "공고명")):
+    if any(k in col_name for k in ("품명", "사업명", "공고명", "발주명")):
         return 380
     if "비고" in col_name:
         return 340
@@ -154,7 +189,7 @@ def get_col_width_px(col_name):
         return 200
     if "번호" in col_name:
         return 160
-    if any(k in col_name for k in ("예산", "추정가격", "금액")):
+    if any(k in col_name for k in ("예산", "추정가격", "금액", "입찰한도액")):
         return 140
     if any(k in col_name for k in ("일자", "일시", "마감", "찜한일시")):
         return 160
@@ -193,51 +228,20 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
 
     sid = ws.id
     requests_body = [
-        {
-            "updateSheetProperties": {
-                "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
-                "fields": "gridProperties.frozenRowCount",
-            }
-        },
-        {
-            "updateDimensionProperties": {
-                "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
-                "properties": {"pixelSize": 36},
-                "fields": "pixelSize",
-            }
-        },
+        {"updateSheetProperties": {"properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}}, "fields": "gridProperties.frozenRowCount"}},
+        {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1}, "properties": {"pixelSize": 36}, "fields": "pixelSize"}},
     ]
 
     if num_rows > 1:
-        requests_body.append({
-            "updateDimensionProperties": {
-                "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": num_rows},
-                "properties": {"pixelSize": 30},
-                "fields": "pixelSize",
-            }
-        })
+        requests_body.append({"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": num_rows}, "properties": {"pixelSize": 30}, "fields": "pixelSize"}})
 
     for ci, col_name in enumerate(headers):
-        requests_body.append({
-            "updateDimensionProperties": {
-                "range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": ci, "endIndex": ci + 1},
-                "properties": {"pixelSize": get_col_width_px(col_name)},
-                "fields": "pixelSize",
-            }
-        })
+        requests_body.append({"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": ci, "endIndex": ci + 1}, "properties": {"pixelSize": get_col_width_px(col_name)}, "fields": "pixelSize"}})
 
     requests_body.append({
         "repeatCell": {
             "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
-            "cell": {
-                "userEnteredFormat": {
-                    "backgroundColor": RGB_HEADER,
-                    "horizontalAlignment": "CENTER",
-                    "verticalAlignment": "MIDDLE",
-                    "wrapStrategy": "WRAP",
-                    "textFormat": {"bold": True, "fontSize": 10, "foregroundColor": RGB_WHITE},
-                }
-            },
+            "cell": {"userEnteredFormat": {"backgroundColor": RGB_HEADER, "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP", "textFormat": {"bold": True, "fontSize": 10, "foregroundColor": RGB_WHITE}}},
             "fields": "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat)",
         }
     })
@@ -246,66 +250,21 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
         requests_body.append({
             "repeatCell": {
                 "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": 0, "endColumnIndex": num_cols},
-                "cell": {
-                    "userEnteredFormat": {
-                        "backgroundColor": RGB_WHITE,
-                        "verticalAlignment": "MIDDLE",
-                        "wrapStrategy": "WRAP",
-                        "textFormat": {"fontSize": 10, "bold": False},
-                    }
-                },
+                "cell": {"userEnteredFormat": {"backgroundColor": RGB_WHITE, "verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP", "textFormat": {"fontSize": 10, "bold": False}}},
                 "fields": "userEnteredFormat(backgroundColor,verticalAlignment,wrapStrategy,textFormat)",
             }
         })
 
         for ci, col_name in enumerate(headers):
             if col_name == "찜" or "링크" in col_name or any(k in col_name for k in CENTER_KEYS):
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
-                        "cell": {"userEnteredFormat": {"horizontalAlignment": "CENTER"}},
-                        "fields": "userEnteredFormat.horizontalAlignment",
-                    }
-                })
+                requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"horizontalAlignment": "CENTER"}}, "fields": "userEnteredFormat.horizontalAlignment"}})
             elif any(k in col_name for k in MONEY_KEYS):
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
-                        "cell": {
-                            "userEnteredFormat": {
-                                "horizontalAlignment": "RIGHT",
-                                "numberFormat": {"type": "NUMBER", "pattern": "#,##0"},
-                            }
-                        },
-                        "fields": "userEnteredFormat(horizontalAlignment,numberFormat)",
-                    }
-                })
+                requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"horizontalAlignment": "RIGHT", "numberFormat": {"type": "NUMBER", "pattern": "#,##0"}}}, "fields": "userEnteredFormat(horizontalAlignment,numberFormat)"}})
             else:
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
-                        "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}},
-                        "fields": "userEnteredFormat.horizontalAlignment",
-                    }
-                })
+                requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}}, "fields": "userEnteredFormat.horizontalAlignment"}})
 
         for ri, ci, url in link_cells:
-            requests_body.append({
-                "repeatCell": {
-                    "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1},
-                    "cell": {
-                        "userEnteredFormat": {
-                            "textFormat": {
-                                "fontSize": 10,
-                                "foregroundColor": RGB_LINK,
-                                "underline": True,
-                                "link": {"uri": url},
-                            }
-                        }
-                    },
-                    "fields": "userEnteredFormat.textFormat",
-                }
-            })
+            requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 10, "foregroundColor": RGB_LINK, "underline": True, "link": {"uri": url}}}}, "fields": "userEnteredFormat.textFormat"}})
 
         fav_idx = headers.index("찜") if "찜" in headers else None
         stage_idx = headers.index("현재단계") if "현재단계" in headers else None
@@ -314,42 +273,14 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
             is_fav = bool(fav_idx is not None and str(row_vals[fav_idx]).strip())
             is_main_bid = bool(stage_idx is not None and "본공고" in str(row_vals[stage_idx]))
             if is_fav:
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
-                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}},
-                        "fields": "userEnteredFormat.backgroundColor",
-                    }
-                })
+                requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols}, "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}}, "fields": "userEnteredFormat.backgroundColor"}})
                 if fav_idx is not None:
-                    requests_body.append({
-                        "repeatCell": {
-                            "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1},
-                            "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 11, "foregroundColor": RGB_FAV_TEXT}}},
-                            "fields": "userEnteredFormat.textFormat",
-                        }
-                    })
+                    requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1}, "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 11, "foregroundColor": RGB_FAV_TEXT}}}, "fields": "userEnteredFormat.textFormat"}})
             elif is_main_bid:
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
-                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_HIGHLIGHT}},
-                        "fields": "userEnteredFormat.backgroundColor",
-                    }
-                })
+                requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols}, "cell": {"userEnteredFormat": {"backgroundColor": RGB_HIGHLIGHT}}, "fields": "userEnteredFormat.backgroundColor"}})
 
     thin_border = {"style": "SOLID", "color": RGB_BORDER}
-    requests_body.append({
-        "updateBorders": {
-            "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": num_rows, "startColumnIndex": 0, "endColumnIndex": num_cols},
-            "top": thin_border,
-            "bottom": thin_border,
-            "left": thin_border,
-            "right": thin_border,
-            "innerHorizontal": thin_border,
-            "innerVertical": thin_border,
-        }
-    })
+    requests_body.append({"updateBorders": {"range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": num_rows, "startColumnIndex": 0, "endColumnIndex": num_cols}, "top": thin_border, "bottom": thin_border, "left": thin_border, "right": thin_border, "innerHorizontal": thin_border, "innerVertical": thin_border}})
 
     try:
         sh.batch_update({"requests": requests_body})
@@ -444,7 +375,7 @@ def load_and_style_watchlist_keywords_gsheet(sh):
     return [r["추적키워드"] for r in rows_data if r["추적키워드"]]
 
 # ==========================================
-# 나라장터 API 호출 (최대 4페이지 수집)
+# 나라장터 API 호출
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
@@ -560,9 +491,9 @@ def populate_ai_cache_parallel(all_texts):
             ai_cache.update(res)
 
 # ==========================================
-# 원클릭 다운로드용 index.html 웹 대시보드 생성
+# 통합 웹 대시보드 (좌측 3개 메뉴 + 관리자 메뉴)
 # ==========================================
-def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
+def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, koica_links=None):
     def fmt_cell(col, val):
         v = clean_val(val)
         if "링크" in col and isinstance(v, str) and v.startswith("http"):
@@ -600,26 +531,89 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
           </div>
         </div>''')
 
-    sheet_btn = (
+    # KOICA 발주계획 표 생성
+    if df_koica is not None and not df_koica.empty:
+        k_headers = list(df_koica.columns)
+        k_th = "".join(f"<th>{html.escape(c)}</th>" for c in k_headers)
+        k_rows = []
+        for r_i, (_, row) in enumerate(df_koica.iterrows()):
+            row_lk = koica_links[r_i] if koica_links and r_i < len(koica_links) else {}
+            is_posted = "게시" in str(row.get("나라장터상태", ""))
+            tr_cls = ' class="hl-row"' if is_posted else ""
+            tds = []
+            for c in k_headers:
+                v = clean_val(row[c])
+                cls = "num" if "입찰한도액" in c else ("ctr" if any(k in c for k in CENTER_KEYS) or "링크" in c else "")
+                if c in row_lk:
+                    lbl = str(v) if v else "바로가기"
+                    cell_html = f'<a class="dl-btn" href="{html.escape(row_lk[c])}" target="_blank" rel="noopener">{html.escape(lbl)}</a>'
+                elif "입찰한도액" in c and isinstance(v, (int, float)):
+                    cell_html = f"{int(v):,}"
+                elif isinstance(v, str) and v.startswith("http"):
+                    cell_html = f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">바로가기</a>'
+                else:
+                    cell_html = html.escape(str(v))
+                tds.append(f'<td class="{cls}">{cell_html}</td>')
+            k_rows.append(f'<tr{tr_cls}>{"".join(tds)}</tr>')
+        koica_section_html = f'''
+        <div class="toolbar">
+          <div style="font-weight:700;color:#1F4E78;">KOICA 2027년 기자재·구축 발주계획 (총 {len(df_koica)}건)</div>
+          <div class="filters">
+            <input type="search" id="koicaSearch" placeholder="수원국·발주명 검색..." oninput="filterKoica()">
+          </div>
+        </div>
+        <div style="padding:14px 20px;">
+          <div class="table-wrap">
+            <table id="koicaTable">
+              <thead><tr>{k_th}</tr></thead>
+              <tbody>{"".join(k_rows)}</tbody>
+            </table>
+          </div>
+        </div>'''
+    else:
+        koica_section_html = '''
+        <div class="info-card">
+          <h2>코이카 발주계획</h2>
+          <p>아직 업로드된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p>
+          <p>왼쪽 <strong>관리자 메뉴 → 코이카 엑셀 업로드</strong>에서 파일을 올려주시면 다음 갱신 때 동일한 표·링크·강조 표시가 여기에 나타납니다.</p>
+        </div>'''
+
+    sheet_btn_top = (
         f'<a class="sheet-btn" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>'
         if sheet_url else ""
     )
+    sheet_admin_btn = (
+        f'<a class="admin-btn primary" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">나라장터 구글 시트 열기</a>'
+        if sheet_url else '<span class="muted">구글 시트 URL이 연결되지 않았습니다.</span>'
+    )
+    koica_upload_url = f"{GITHUB_REPO_URL}/upload/main"
+    workflow_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_scan.yml"
 
     page = f'''<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>나라장터 공고 모니터링</title>
+<title>입찰 모니터링 통합 대시보드</title>
 <style>
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; display: flex; min-height: 100vh; }}
+  .sidebar {{ width: 225px; background: #163858; color: #fff; flex-shrink: 0; display: flex; flex-direction: column; padding: 18px 0; }}
+  .sidebar .brand {{ padding: 0 18px 16px; font-size: 16px; font-weight: 800; border-bottom: 1px solid rgba(255,255,255,0.15); margin-bottom: 10px; }}
+  .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
+  .nav-btn:hover {{ background: rgba(255,255,255,0.08); color: #fff; }}
+  .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
+  .nav-divider {{ height: 1px; background: rgba(255,255,255,0.14); margin: 12px 18px; }}
+  .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
+  .main {{ flex: 1; min-width: 0; display: flex; flex-direction: column; }}
   header {{ background: #1F4E78; color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
   header h1 {{ margin: 0; font-size: 18px; }}
   .header-right {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
   header .meta {{ font-size: 12px; opacity: 0.9; }}
   .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
   .sheet-btn:hover {{ background: #e2e8f0; }}
+  .view {{ display: none; }}
+  .view.active {{ display: block; }}
   .toolbar {{ background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; }}
   .tab-btn.active {{ background: #1F4E78; color: #fff; border-color: #1F4E78; }}
@@ -629,43 +623,122 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
   input[type="search"] {{ width: 220px; }}
   .panel {{ display: none; padding: 14px 20px; }}
   .panel.active {{ display: block; }}
-  .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 150px); }}
+  .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 140px); }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
   thead th {{ position: sticky; top: 0; background: #1F4E78; color: #fff; padding: 9px 10px; border: 1px solid #2b5f8f; white-space: nowrap; z-index: 1; }}
   tbody td {{ padding: 7px 10px; border: 1px solid #e2e8f0; vertical-align: middle; }}
   tbody tr:nth-child(even) {{ background: #f8fafc; }}
+  tbody tr.hl-row {{ background: #FFF2CC !important; }}
   tbody tr:hover {{ background: #eef6ff; }}
   .ctr {{ text-align: center; white-space: nowrap; }}
   .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
-  .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; }}
+  .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }}
   .dl-btn:hover {{ background: #044a91; }}
   .empty {{ text-align: center; padding: 36px; color: #64748b; }}
+  .info-card {{ margin: 24px; padding: 24px; background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; line-height: 1.7; }}
+  .info-card code {{ background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }}
+  .admin-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 20px; }}
+  .admin-card {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }}
+  .admin-card h3 {{ margin: 0; font-size: 16px; color: #1F4E78; }}
+  .admin-card p {{ margin: 0; font-size: 13px; color: #475569; line-height: 1.55; flex: 1; }}
+  .admin-btn {{ display: inline-block; text-align: center; padding: 10px 14px; border-radius: 7px; font-size: 13.5px; font-weight: 700; text-decoration: none; }}
+  .admin-btn.primary {{ background: #1F4E78; color: #fff !important; }}
+  .admin-btn.primary:hover {{ background: #163858; }}
+  .admin-btn.green {{ background: #15803d; color: #fff !important; }}
+  .admin-btn.green:hover {{ background: #166534; }}
+  .admin-btn.amber {{ background: #b45309; color: #fff !important; }}
+  .admin-btn.amber:hover {{ background: #92400e; }}
+  .muted {{ color: #64748b; font-size: 13px; }}
+  @media (max-width: 768px) {{
+    body {{ flex-direction: column; }}
+    .sidebar {{ width: 100%; flex-direction: row; padding: 0; overflow-x: auto; }}
+    .sidebar .brand {{ display: none; }}
+    .nav-btn {{ border-left: none; border-bottom: 3px solid transparent; white-space: nowrap; }}
+    .nav-btn.active {{ border-bottom-color: #60a5fa; }}
+    .nav-btn.admin-nav {{ margin-top: 0; border-top: none; padding-top: 12px; }}
+  }}
 </style>
 </head>
 <body>
-<header>
-  <h1>나라장터 공고 모니터링</h1>
-  <div class="header-right">
-    {sheet_btn}
-    <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
-  </div>
-</header>
-<div class="toolbar">
-  {"".join(tab_buttons)}
-  <div class="filters">
-    <select id="catFilter" onchange="applyFilter()">
-      <option value="">전체 분야</option>
-      <option value="ICT·인프라">ICT·인프라</option>
-      <option value="방송·영상·음향">방송·영상·음향</option>
-      <option value="교육·연구장비">교육·연구장비</option>
-      <option value="ODA사업">ODA사업</option>
-      <option value="확인필요">확인필요</option>
-    </select>
-    <input type="search" id="searchBox" placeholder="공고명·기관명 검색..." oninput="applyFilter()">
-  </div>
+<nav class="sidebar">
+  <div class="brand">입찰 통합 대시보드</div>
+  <button class="nav-btn active" onclick="openView('g2b', this)">나라장터 공고 모니터링</button>
+  <button class="nav-btn" onclick="openView('match', this)">모델매칭</button>
+  <button class="nav-btn" onclick="openView('koica', this)">코이카 발주계획</button>
+  <button class="nav-btn admin-nav" onclick="openView('admin', this)">관리자 메뉴</button>
+</nav>
+<div class="main">
+  <header>
+    <h1 id="pageTitle">나라장터 공고 모니터링</h1>
+    <div class="header-right">
+      {sheet_btn_top}
+      <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
+    </div>
+  </header>
+
+  <section id="view-g2b" class="view active">
+    <div class="toolbar">
+      {"".join(tab_buttons)}
+      <div class="filters">
+        <select id="catFilter" onchange="applyFilter()">
+          <option value="">전체 분야</option>
+          <option value="ICT·인프라">ICT·인프라</option>
+          <option value="방송·영상·음향">방송·영상·음향</option>
+          <option value="교육·연구장비">교육·연구장비</option>
+          <option value="ODA사업">ODA사업</option>
+          <option value="확인필요">확인필요</option>
+        </select>
+        <input type="search" id="searchBox" placeholder="공고명·기관명 검색..." oninput="applyFilter()">
+      </div>
+    </div>
+    {"".join(tab_panels)}
+  </section>
+
+  <section id="view-match" class="view">
+    <div class="info-card">
+      <h2>모델매칭</h2>
+      <p>GitHub Pages는 정적 웹페이지라서 브라우저에서 직접 RFP 파일을 올려 AI 매칭을 실행하는 서버 기능이 없습니다.</p>
+      <p>로컬 PC에서 <code>match_spec.py</code>로 매칭을 돌린 뒤, 생성된 결과 파일(Excel/HTML)을 이 저장소에 연결하거나 별도 무료 웹앱(Streamlit Cloud 등)으로 붙여 사용할 수 있습니다.</p>
+    </div>
+  </section>
+
+  <section id="view-koica" class="view">
+    {koica_section_html}
+  </section>
+
+  <section id="view-admin" class="view">
+    <div class="info-card" style="margin-bottom:0;">
+      <h2 style="margin-top:0;">관리자 메뉴</h2>
+      <p style="margin-bottom:0;">아래 버튼은 <strong>본인 구글 계정 / GitHub 계정</strong>으로 로그인된 상태에서만 수정·실행할 수 있습니다. 다른 사람은 버튼을 눌러도 권한이 없어 아무것도 바꿀 수 없습니다.</p>
+    </div>
+    <div class="admin-grid">
+      <div class="admin-card">
+        <h3>1. 나라장터 관리자</h3>
+        <p>구글 시트에서 <strong>찜(★)</strong> 체크, <strong>관심키워드</strong> 추가·삭제를 직접 수정합니다. 저장하면 다음 갱신 때 웹페이지에 자동 반영됩니다.</p>
+        {sheet_admin_btn}
+      </div>
+      <div class="admin-card">
+        <h3>2. 코이카 발주계획 관리자</h3>
+        <p><code>koica_plan_scan.py</code>로 생성한 엑셀 파일 이름을 <strong><code>koica_plan.xlsx</code></strong>로 바꿔 GitHub 저장소에 덮어쓰기 업로드합니다.</p>
+        <a class="admin-btn green" href="{html.escape(koica_upload_url)}" target="_blank" rel="noopener">koica_plan.xlsx 업로드</a>
+      </div>
+      <div class="admin-card">
+        <h3>3. 30분 전 강제 갱신</h3>
+        <p>30분 자동 주기를 기다리지 않고, 열린 GitHub 화면에서 오른쪽 <strong>Run workflow</strong>를 눌러 지금 즉시 데이터를 새로 갱신합니다.</p>
+        <a class="admin-btn amber" href="{html.escape(workflow_run_url)}" target="_blank" rel="noopener">강제 갱신 실행 화면 열기</a>
+      </div>
+    </div>
+  </section>
 </div>
-{"".join(tab_panels)}
 <script>
+  const titles = {{ g2b: '나라장터 공고 모니터링', match: '모델매칭', koica: '코이카 발주계획', admin: '관리자 메뉴' }};
+  function openView(name, btn) {{
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + name).classList.add('active');
+    document.getElementById('pageTitle').textContent = titles[name] || '';
+  }}
   function openTab(idx) {{
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
     document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
@@ -674,14 +747,18 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
   function applyFilter() {{
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
-    const panel = document.querySelector('.panel.active');
+    const panel = document.querySelector('#view-g2b .panel.active');
     if (!panel) return;
     panel.querySelectorAll('tbody tr').forEach(tr => {{
       const txt = tr.innerText.toLowerCase();
       const rowCat = tr.getAttribute('data-cat') || '';
-      const okQ = !q || txt.includes(q);
-      const okC = !cat || rowCat === cat;
-      tr.style.display = (okQ && okC) ? '' : 'none';
+      tr.style.display = ((!q || txt.includes(q)) && (!cat || rowCat === cat)) ? '' : 'none';
+    }});
+  }}
+  function filterKoica() {{
+    const q = (document.getElementById('koicaSearch')?.value || '').trim().toLowerCase();
+    document.querySelectorAll('#koicaTable tbody tr').forEach(tr => {{
+      tr.style.display = (!q || tr.innerText.toLowerCase().includes(q)) ? '' : 'none';
     }});
   }}
 </script>
@@ -689,7 +766,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
 </html>'''
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(page)
-    print("   -> 원클릭 다운로드용 index.html 생성 완료")
+    print("   -> 통합 대시보드 index.html 생성 완료")
 
 # ==========================================
 # 실행 시작
@@ -960,28 +1037,19 @@ df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df
 
 if plan_results:
     write_and_style_sheet(sh, "1. 발주계획", df_plan_out)
-else:
-    print("   -> [보호] 1. 발주계획 수집 0건이므로 기존 데이터 유지")
-
 if prespec_results:
     write_and_style_sheet(sh, "2. 사전규격", df_pre_out)
-else:
-    print("   -> [보호] 2. 사전규격 수집 0건이므로 기존 데이터 유지")
-
 if bid_results:
     write_and_style_sheet(sh, "3. 본규격", df_bid_out)
-else:
-    print("   -> [보호] 3. 본규격 수집 0건이므로 기존 데이터 유지")
 
 write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30)
 
 if not df_awards.empty:
     write_and_style_sheet(sh, "6. 낙찰결과", df_awards)
-else:
-    print("   -> [보호] 6. 낙찰결과 0건이므로 기존 데이터 유지")
 
-# 원클릭 다운로드용 웹 대시보드 생성 (API 0건일 때 덮어쓰지 않음)
+df_koica, koica_links = load_koica_excel()
+
 if plan_results or prespec_results or bid_results:
     generate_html_dashboard(
         {
@@ -994,6 +1062,8 @@ if plan_results or prespec_results or bid_results:
         },
         today.strftime("%Y-%m-%d %H:%M"),
         sh.url,
+        df_koica,
+        koica_links,
     )
 
 print(f"\n전체 완료! 총 소요시간: {time.time() - t_start_all:.1f}초")
