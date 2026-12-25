@@ -3,6 +3,7 @@ import re
 import json
 import time
 import html
+import urllib.parse
 import datetime
 import requests
 import pandas as pd
@@ -491,11 +492,22 @@ def populate_ai_cache_parallel(all_texts):
             ai_cache.update(res)
 
 # ==========================================
-# 통합 웹 대시보드 (좌측 3개 메뉴 + 관리자 메뉴)
+# 통합 웹 대시보드 (좌측 3개 메뉴 + 관리자 메뉴 + 숨김 링크 + 중복 공고링크 열 숨김)
 # ==========================================
+def resolve_title_link(tab_name, row, title_text):
+    for key in ("공고링크", "바로가기링크", "링크", "규격서링크1"):
+        val = str(row.get(key, "") or "").strip()
+        if val.startswith("http"):
+            return val
+    q = urllib.parse.quote_plus(str(title_text).strip())
+    return f"https://www.g2b.go.kr:8101/ep/tbid/tbidList.do?bidNm={q}"
+
 def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, koica_links=None):
-    def fmt_cell(col, val):
+    def fmt_cell(tab_name, row, col, val):
         v = clean_val(val)
+        if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
+            url = resolve_title_link(tab_name, row, str(v))
+            return f'<a class="stealth-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}</a>'
         if "링크" in col and isinstance(v, str) and v.startswith("http"):
             label = "공고" if "g2b.go.kr/link" in v else "규격서"
             return f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">{label}</a>'
@@ -505,19 +517,21 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 
     tab_buttons = []
     tab_panels = []
+    HIDE_COLS = {"공고링크", "바로가기링크", "링크"}
+
     for idx, (tab_name, df) in enumerate(tabs_dict.items()):
         active = "active" if idx == 0 else ""
         cnt = len(df)
         tab_buttons.append(f'<button class="tab-btn {active}" onclick="openTab({idx})">{html.escape(tab_name)} <span class="cnt">{cnt}</span></button>')
 
-        headers = list(df.columns)
+        headers = [c for c in df.columns if c not in HIDE_COLS]
         th_html = "".join(f"<th>{html.escape(c)}</th>" for c in headers)
         rows_html = []
         for _, row in df.iterrows():
             tds = []
             for c in headers:
                 cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c == "찜" or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
-                tds.append(f'<td class="{cls}">{fmt_cell(c, row[c])}</td>')
+                tds.append(f'<td class="{cls}">{fmt_cell(tab_name, row, c, row[c])}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
             rows_html.append(f'<tr data-cat="{cat}">{"".join(tds)}</tr>')
         body_html = "".join(rows_html) if rows_html else f'<tr><td colspan="{max(len(headers),1)}" class="empty">표시할 데이터가 없습니다.</td></tr>'
@@ -603,13 +617,12 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
   .nav-btn:hover {{ background: rgba(255,255,255,0.08); color: #fff; }}
   .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
-  .nav-divider {{ height: 1px; background: rgba(255,255,255,0.14); margin: 12px 18px; }}
   .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
   .main {{ flex: 1; min-width: 0; display: flex; flex-direction: column; }}
   header {{ background: #1F4E78; color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
   header h1 {{ margin: 0; font-size: 18px; }}
   .header-right {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
-  header .meta {{ font-size: 12px; opacity: 0.9; }}
+  header .meta {{ font-size: 12px; opacity: 0.92; }}
   .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
   .sheet-btn:hover {{ background: #e2e8f0; }}
   .view {{ display: none; }}
@@ -632,6 +645,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   tbody tr:hover {{ background: #eef6ff; }}
   .ctr {{ text-align: center; white-space: nowrap; }}
   .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+  .stealth-link {{ color: inherit; text-decoration: none; cursor: pointer; display: block; }}
+  .stealth-link:visited {{ color: inherit; }}
+  .stealth-link:hover {{ color: #0f172a; text-decoration: none; }}
   .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }}
   .dl-btn:hover {{ background: #044a91; }}
   .empty {{ text-align: center; padding: 36px; color: #64748b; }}
@@ -672,7 +688,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     <h1 id="pageTitle">나라장터 공고 모니터링</h1>
     <div class="header-right">
       {sheet_btn_top}
-      <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
+      <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST) | 운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
     </div>
   </header>
 
