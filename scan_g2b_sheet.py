@@ -571,7 +571,7 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 ('홈' 기본 화면 / '요약 대시보드' 제거)
+# 통합 웹 대시보드 ('홈' 좌50/우50 + 뒤로가기 지원)
 # ==========================================
 def resolve_direct_bid_link(row):
     for key in ("공고링크", "바로가기링크", "링크"):
@@ -812,7 +812,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     if not koica_hl_html:
         koica_hl_html = '<div class="muted" style="padding:12px 0;">koica_plan.xlsx 데이터가 아직 없습니다.</div>'
 
-    weekly_lines = [f"[입찰 모니터링 주간 요약 - {today.strftime('%Y-%m-%d')}]", "", "1. 찜한 공고 진행 현황"]
+    weekly_lines = [f"[주간 활동 현황 - {today.strftime('%Y-%m-%d')}]", "", "1. 찜한 공고 진행 현황"]
     if not df_fav_tmp.empty:
         for _, r in df_fav_tmp.head(10).iterrows():
             weekly_lines.append(f"- [{r.get('진행상태', '확인중')}] {r.get('사업명', '')} ({r.get('발주/수요기관', '')})")
@@ -839,38 +839,42 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
       <div class="kpi-card amber"><div class="kpi-label">KOICA 발주계획 (공고게시됨)</div><div class="kpi-val">{len(df_koica) if df_koica is not None else 0}<span> ({koica_posted_cnt}건)</span></div></div>
       <div class="kpi-card"><div class="kpi-label">최근 5일 낙찰결과</div><div class="kpi-val">{len(df_aw_tmp)}<span>건</span></div></div>
     </div>
-    <div class="home-grid-2">
-      <div class="home-widget">
-        <div class="widget-head"><h3>마감 임박 TOP 5 (본규격)</h3><button class="link-btn" onclick="openViewByName('g2b', 2)">전체보기</button></div>
-        {urgent_html}
+
+    <div class="home-split">
+      <div class="home-col">
+        <div class="home-widget">
+          <div class="widget-head"><h3>마감 임박 TOP 5 (본규격)</h3><button class="link-btn" onclick="openViewByName('g2b', 2)">전체보기</button></div>
+          {urgent_html}
+        </div>
+        <div class="home-sub-split">
+          <div class="home-widget">
+            <div class="widget-head"><h3>사업분야별 공고 비중</h3></div>
+            {cat_bar_html}
+          </div>
+          <div class="home-widget">
+            <div class="widget-head"><h3>예산 규모 분포 (본규격)</h3></div>
+            {amt_bar_html}
+          </div>
+        </div>
+        <div class="home-widget">
+          <div class="widget-head"><h3>KOICA 발주계획 주요 현황</h3><button class="link-btn" onclick="openViewByName('koica')">전체보기</button></div>
+          {koica_hl_html}
+        </div>
       </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>관심키워드 사업</h3><button class="link-btn" onclick="openViewByName('g2b', 3)">전체보기</button></div>
-        {track_today_html}
-      </div>
-    </div>
-    <div class="home-grid-3">
-      <div class="home-widget">
-        <div class="widget-head"><h3>사업분야별 공고 비중</h3></div>
-        {cat_bar_html}
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>예산 규모 분포 (본규격)</h3></div>
-        {amt_bar_html}
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>찜한공고 진행상태</h3><button class="link-btn" onclick="openViewByName('g2b', 4)">관리</button></div>
-        {fav_status_html}
-      </div>
-    </div>
-    <div class="home-grid-2">
-      <div class="home-widget">
-        <div class="widget-head"><h3>KOICA 발주계획 주요 현황</h3><button class="link-btn" onclick="openViewByName('koica')">전체보기</button></div>
-        {koica_hl_html}
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>주간 업무보고용 요약 복사</h3><button class="copy-btn big" onclick="copyWeekly()">전체 복사</button></div>
-        <textarea id="weeklySummaryBox" readonly>{html.escape(weekly_text)}</textarea>
+
+      <div class="home-col">
+        <div class="home-widget">
+          <div class="widget-head"><h3>관심키워드 사업</h3><button class="link-btn" onclick="openViewByName('g2b', 3)">전체보기</button></div>
+          {track_today_html}
+        </div>
+        <div class="home-widget">
+          <div class="widget-head"><h3>찜한공고 진행상태</h3><button class="link-btn" onclick="openViewByName('g2b', 4)">관리</button></div>
+          {fav_status_html}
+        </div>
+        <div class="home-widget widget-fill">
+          <div class="widget-head"><h3>주간 활동 현황</h3><button class="copy-btn big" onclick="copyWeekly()">전체 복사</button></div>
+          <textarea id="weeklySummaryBox" readonly>{html.escape(weekly_text)}</textarea>
+        </div>
       </div>
     </div>'''
 
@@ -990,9 +994,11 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .home-search-bar input {{ flex: 1; padding: 11px 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }}
   .home-search-bar button {{ padding: 0 20px; border: none; border-radius: 8px; background: #1F4E78; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }}
   .home-search-bar button:hover {{ background: #163858; }}
-  .home-grid-2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; padding: 0 20px 14px; }}
-  .home-grid-3 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; padding: 0 20px 14px; }}
-  .home-widget {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 16px; }}
+  .home-split {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 0 20px 20px; align-items: stretch; }}
+  .home-col {{ display: flex; flex-direction: column; gap: 14px; min-width: 0; }}
+  .home-sub-split {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }}
+  .home-widget {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 16px; min-width: 0; }}
+  .widget-fill {{ flex: 1; display: flex; flex-direction: column; }}
   .widget-head {{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; }}
   .widget-head h3 {{ margin: 0; font-size: 14.5px; color: #1F4E78; }}
   .link-btn {{ border: none; background: transparent; color: #2563eb; font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px; }}
@@ -1010,7 +1016,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .bar-fill.blue {{ background: #2563eb; }}
   .status-pill-row {{ display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; }}
   .status-pill-row:last-child {{ border-bottom: none; }}
-  #weeklySummaryBox {{ width: 100%; height: 160px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.5; font-family: inherit; resize: vertical; background: #f8fafc; }}
+  #weeklySummaryBox {{ width: 100%; flex: 1; min-height: 190px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.55; font-family: inherit; resize: vertical; background: #f8fafc; }}
   .toolbar {{ background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .tabs-scroll {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; white-space: nowrap; flex-shrink: 0; }}
@@ -1085,6 +1091,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .admin-btn.amber:hover {{ background: #92400e; }}
   .muted {{ color: #64748b; font-size: 13px; }}
 
+  @media (max-width: 900px) {{
+    .home-split {{ grid-template-columns: 1fr; }}
+    .home-sub-split {{ grid-template-columns: 1fr; }}
+  }}
   @media (max-width: 768px) {{
     header {{ padding: 10px 12px; gap: 8px; }}
     header h1 {{ font-size: 16px; }}
@@ -1095,7 +1105,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     .kpi-grid {{ padding: 12px; grid-template-columns: 1fr 1fr; gap: 10px; }}
     .kpi-card {{ padding: 13px; }}
     .kpi-val {{ font-size: 19px; }}
-    .home-grid-2, .home-grid-3 {{ padding: 0 12px 12px; grid-template-columns: 1fr; gap: 12px; }}
+    .home-split {{ padding: 0 12px 12px; gap: 12px; }}
+    .home-col {{ gap: 12px; }}
+    .home-sub-split {{ gap: 12px; }}
     .toolbar {{ padding: 10px 12px; gap: 10px; flex-direction: column; align-items: stretch; }}
     .tabs-scroll {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }}
     .tabs-scroll::-webkit-scrollbar {{ display: none; }}
@@ -1185,6 +1197,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 </div>
 <script>
   const titles = {{ home: '홈', g2b: '나라장터 공고 모니터링', koica: '코이카 발주계획', stats: '낙찰 통계', links: '유관기관 바로가기', admin: '관리자 메뉴' }};
+  let currentTabIdx = 0;
+
   function toggleMenu(forceState) {{
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('backdrop');
@@ -1192,30 +1206,81 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     sb.classList.toggle('open', willOpen);
     bd.classList.toggle('open', willOpen);
   }}
-  function openView(name, btn) {{
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
+
+  function renderView(name, tabIdx) {{
+    if (!titles[name]) name = 'home';
+    document.querySelectorAll('.nav-btn').forEach(b => {{
+      b.classList.toggle('active', b.getAttribute('data-view') === name);
+    }});
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('view-' + name).classList.add('active');
     document.getElementById('pageTitle').textContent = titles[name] || '';
+    if (name === 'g2b' && typeof tabIdx === 'number') {{
+      renderTab(tabIdx);
+    }}
     toggleMenu(false);
+    window.scrollTo(0, 0);
   }}
+
+  function pushViewState(name, tabIdx) {{
+    const hash = (name === 'g2b' && typeof tabIdx === 'number') ? `#g2b-${{tabIdx}}` : `#${{name}}`;
+    if (location.hash !== hash) {{
+      history.pushState({{ view: name, tab: (typeof tabIdx === 'number' ? tabIdx : null) }}, '', hash);
+    }}
+  }}
+
+  function openView(name, btn) {{
+    const tabIdx = (name === 'g2b') ? currentTabIdx : null;
+    pushViewState(name, tabIdx);
+    renderView(name, tabIdx);
+  }}
+
   function openViewByName(name, tabIdx) {{
-    const btn = document.querySelector(`.nav-btn[data-view="${{name}}"]`);
-    openView(name, btn);
-    if (typeof tabIdx === 'number') openTab(tabIdx);
+    const resolvedTab = (typeof tabIdx === 'number') ? tabIdx : (name === 'g2b' ? currentTabIdx : null);
+    pushViewState(name, resolvedTab);
+    renderView(name, resolvedTab);
   }}
+
   function jumpToSearch() {{
     const q = (document.getElementById('homeQuickSearch')?.value || '').trim();
     openViewByName('g2b', 2);
     document.getElementById('searchBox').value = q;
     applyFilter();
   }}
-  function openTab(idx) {{
+
+  function renderTab(idx) {{
+    currentTabIdx = idx;
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
     document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
     applyFilter();
   }}
+
+  function openTab(idx) {{
+    pushViewState('g2b', idx);
+    renderTab(idx);
+  }}
+
+  function parseHash(hashStr) {{
+    const h = (hashStr || '').replace(/^#/, '');
+    if (!h) return {{ view: 'home', tab: null }};
+    if (h.startsWith('g2b-')) {{
+      const n = parseInt(h.slice(4), 10);
+      return {{ view: 'g2b', tab: isNaN(n) ? 0 : n }};
+    }}
+    return {{ view: titles[h] ? h : 'home', tab: null }};
+  }}
+
+  window.addEventListener('popstate', (e) => {{
+    const st = e.state || parseHash(location.hash);
+    renderView(st.view || 'home', st.tab);
+  }});
+
+  window.addEventListener('DOMContentLoaded', () => {{
+    const initial = parseHash(location.hash);
+    history.replaceState(initial, '', location.hash || '#home');
+    renderView(initial.view, initial.tab);
+  }});
+
   function applyFilter() {{
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
@@ -1248,7 +1313,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     const box = document.getElementById('weeklySummaryBox');
     if (!box) return;
     navigator.clipboard.writeText(box.value).then(() => {{
-      alert('주간 업무보고 요약이 복사되었습니다.');
+      alert('주간 활동 현황이 복사되었습니다.');
     }});
   }}
   function sortTable(th, colIdx) {{
@@ -1605,7 +1670,6 @@ if not df_awards.empty:
 
 df_koica, koica_links = load_koica_excel()
 
-# 조건 없이 항상 index.html 생성하여 홈 화면 반영 보장
 generate_html_dashboard(
     {
         "1. 발주계획": df_plan_out,
