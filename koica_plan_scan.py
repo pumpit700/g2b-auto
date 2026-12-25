@@ -8,8 +8,7 @@ import requests
 import urllib.parse
 import datetime
 import pandas as pd
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.styles import Font
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
@@ -184,19 +183,27 @@ def download_koica_excel() -> str:
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--window-size=1400,900")
+    options.add_argument("--lang=ko-KR")
+    options.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
     options.add_argument("--disable-blink-features=AutomationControlled")
     options.page_load_strategy = "eager"
 
     driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
-    driver.set_page_load_timeout(25)
+    driver.set_page_load_timeout(60)
 
     downloaded_file = ""
     try:
+        print(f"접속 시도: {TARGET_URL}")
         try:
             driver.get(TARGET_URL)
-        except Exception:
-            pass
-        WebDriverWait(driver, 25).until(EC.presence_of_element_located((By.TAG_NAME, "select")))
+        except Exception as e:
+            print(f"페이지 로드 지연/예외: {e}")
+
+        time.sleep(3)
+        print("접속 제목:", repr(driver.title))
+        print("현재 URL:", driver.current_url)
+
+        WebDriverWait(driver, 60).until(EC.presence_of_element_located((By.TAG_NAME, "select")))
         time.sleep(2)
 
         selects = driver.find_elements(By.TAG_NAME, "select")
