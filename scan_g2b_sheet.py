@@ -1548,6 +1548,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   <button class="nav-btn" data-view="koica" onclick="openView('koica', this)">코이카 발주계획</button>
   <button class="nav-btn" data-view="ext" onclick="openView('ext', this)">유관기관 공고</button>
   <button class="nav-btn" data-view="stats" onclick="openView('stats', this)">낙찰 통계</button>
+  <button class="nav-btn" data-view="admin" onclick="openView('admin', this)">관리자 메뉴</button>
   <div class="sidebar-footer">
     {sheet_btn_sidebar}
     <button class="theme-btn" id="themeToggle" onclick="toggleTheme()" title="다크모드 전환">🌙</button>
