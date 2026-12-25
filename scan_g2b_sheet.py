@@ -562,7 +562,7 @@ def populate_ai_cache_parallel(all_texts):
 # ==========================================
 # 원클릭 다운로드용 index.html 웹 대시보드 생성
 # ==========================================
-def generate_html_dashboard(tabs_dict, updated_at):
+def generate_html_dashboard(tabs_dict, updated_at, sheet_url=""):
     def fmt_cell(col, val):
         v = clean_val(val)
         if "링크" in col and isinstance(v, str) and v.startswith("http"):
@@ -600,6 +600,11 @@ def generate_html_dashboard(tabs_dict, updated_at):
           </div>
         </div>''')
 
+    sheet_btn = (
+        f'<a class="sheet-btn" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>'
+        if sheet_url else ""
+    )
+
     page = f'''<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -611,7 +616,10 @@ def generate_html_dashboard(tabs_dict, updated_at):
   body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; }}
   header {{ background: #1F4E78; color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
   header h1 {{ margin: 0; font-size: 18px; }}
+  .header-right {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
   header .meta {{ font-size: 12px; opacity: 0.9; }}
+  .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
+  .sheet-btn:hover {{ background: #e2e8f0; }}
   .toolbar {{ background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
   .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; }}
   .tab-btn.active {{ background: #1F4E78; color: #fff; border-color: #1F4E78; }}
@@ -637,7 +645,10 @@ def generate_html_dashboard(tabs_dict, updated_at):
 <body>
 <header>
   <h1>나라장터 공고 모니터링</h1>
-  <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
+  <div class="header-right">
+    {sheet_btn}
+    <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
+  </div>
 </header>
 <div class="toolbar">
   {"".join(tab_buttons)}
@@ -982,6 +993,7 @@ if plan_results or prespec_results or bid_results:
             "6. 낙찰결과": df_awards if not df_awards.empty else pd.DataFrame(),
         },
         today.strftime("%Y-%m-%d %H:%M"),
+        sh.url,
     )
 
 print(f"\n전체 완료! 총 소요시간: {time.time() - t_start_all:.1f}초")
