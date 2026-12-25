@@ -35,9 +35,11 @@
   .home-search-bar input { flex: 1; padding: 11px 14px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }
   .home-search-bar button { padding: 0 20px; border: none; border-radius: 8px; background: #1F4E78; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
   .home-search-bar button:hover { background: #163858; }
-  .home-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; padding: 0 20px 14px; }
-  .home-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; padding: 0 20px 14px; }
-  .home-widget { background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 16px; }
+  .home-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 0 20px 20px; align-items: stretch; }
+  .home-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .home-sub-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
+  .home-widget { background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 16px; min-width: 0; }
+  .widget-fill { flex: 1; display: flex; flex-direction: column; }
   .widget-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; }
   .widget-head h3 { margin: 0; font-size: 14.5px; color: #1F4E78; }
   .link-btn { border: none; background: transparent; color: #2563eb; font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px; }
@@ -55,7 +57,7 @@
   .bar-fill.blue { background: #2563eb; }
   .status-pill-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; }
   .status-pill-row:last-child { border-bottom: none; }
-  #weeklySummaryBox { width: 100%; height: 160px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.5; font-family: inherit; resize: vertical; background: #f8fafc; }
+  #weeklySummaryBox { width: 100%; flex: 1; min-height: 190px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.55; font-family: inherit; resize: vertical; background: #f8fafc; }
   .toolbar { background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .tabs-scroll { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .tab-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; white-space: nowrap; flex-shrink: 0; }
@@ -130,6 +132,10 @@
   .admin-btn.amber:hover { background: #92400e; }
   .muted { color: #64748b; font-size: 13px; }
 
+  @media (max-width: 900px) {
+    .home-split { grid-template-columns: 1fr; }
+    .home-sub-split { grid-template-columns: 1fr; }
+  }
   @media (max-width: 768px) {
     header { padding: 10px 12px; gap: 8px; }
     header h1 { font-size: 16px; }
@@ -140,7 +146,9 @@
     .kpi-grid { padding: 12px; grid-template-columns: 1fr 1fr; gap: 10px; }
     .kpi-card { padding: 13px; }
     .kpi-val { font-size: 19px; }
-    .home-grid-2, .home-grid-3 { padding: 0 12px 12px; grid-template-columns: 1fr; gap: 12px; }
+    .home-split { padding: 0 12px 12px; gap: 12px; }
+    .home-col { gap: 12px; }
+    .home-sub-split { gap: 12px; }
     .toolbar { padding: 10px 12px; gap: 10px; flex-direction: column; align-items: stretch; }
     .tabs-scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
     .tabs-scroll::-webkit-scrollbar { display: none; }
@@ -182,7 +190,7 @@
     </div>
     <div class="header-right">
       <a class="sheet-btn" href="https://docs.google.com/spreadsheets/d/1lPcUBQDdwrdaZKpRlFSV0x3jdPCjlgNk3AX6om5SCUI" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>
-      <div class="meta">마지막 갱신: 2026-12-25 15:04 (KST)<br>운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
+      <div class="meta">마지막 갱신: 2026-12-25 15:18 (KST)<br>운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
     </div>
   </header>
 
@@ -199,38 +207,41 @@
       <div class="kpi-card amber"><div class="kpi-label">KOICA 발주계획 (공고게시됨)</div><div class="kpi-val">56<span> (0건)</span></div></div>
       <div class="kpi-card"><div class="kpi-label">최근 5일 낙찰결과</div><div class="kpi-val">362<span>건</span></div></div>
     </div>
-    <div class="home-grid-2">
-      <div class="home-widget">
-        <div class="widget-head"><h3>마감 임박 TOP 5 (본규격)</h3><button class="link-btn" onclick="openViewByName('g2b', 2)">전체보기</button></div>
-        <div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924866&amp;bidPbancOrd=000" target="_blank" rel="noopener">[수의시담] 2027~2028년 수용가정보시스템 및 사이버민원센터 유지관리 용역(긴급)(재공고)<span class="ext-ico">↗</span></a></div><div class="home-item-sub">인천광역시 상수도사업본부 · 마감 2026-12-28 15:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924766&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 화성시 미래모빌리티센터 정보통신 인프라 유지관리<span class="ext-ico">↗</span></a></div><div class="home-item-sub">경기도 화성시 · 마감 2026-12-28 18:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924719&amp;bidPbancOrd=000" target="_blank" rel="noopener">[수의시담] 빙저호 시추호스 세척 워터젯 시스템 제작구매<span class="ext-ico">↗</span></a></div><div class="home-item-sub">한국해양과학기술원 부설 극지연구소 · 마감 2026-12-28 14:30:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924582&amp;bidPbancOrd=000" target="_blank" rel="noopener">시험분석 및 시험분석장비 운영 관리업무<span class="ext-ico">↗</span></a></div><div class="home-item-sub">조달청 · 마감 2026-12-28 15:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924296&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년-2028년 김포시 정보보호시스템 통합유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">조달청 인천지방조달청 · 마감 2026-12-28 15:00:00</div></div></div>
+
+    <div class="home-split">
+      <div class="home-col">
+        <div class="home-widget">
+          <div class="widget-head"><h3>마감 임박 TOP 5 (본규격)</h3><button class="link-btn" onclick="openViewByName('g2b', 2)">전체보기</button></div>
+          <div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924866&amp;bidPbancOrd=000" target="_blank" rel="noopener">[수의시담] 2027~2028년 수용가정보시스템 및 사이버민원센터 유지관리 용역(긴급)(재공고)<span class="ext-ico">↗</span></a></div><div class="home-item-sub">인천광역시 상수도사업본부 · 마감 2026-12-28 15:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924766&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 화성시 미래모빌리티센터 정보통신 인프라 유지관리<span class="ext-ico">↗</span></a></div><div class="home-item-sub">경기도 화성시 · 마감 2026-12-28 18:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924719&amp;bidPbancOrd=000" target="_blank" rel="noopener">[수의시담] 빙저호 시추호스 세척 워터젯 시스템 제작구매<span class="ext-ico">↗</span></a></div><div class="home-item-sub">한국해양과학기술원 부설 극지연구소 · 마감 2026-12-28 14:30:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924582&amp;bidPbancOrd=000" target="_blank" rel="noopener">시험분석 및 시험분석장비 운영 관리업무<span class="ext-ico">↗</span></a></div><div class="home-item-sub">조달청 · 마감 2026-12-28 15:00:00</div></div></div><div class="home-item"><span class="dday d-soon">D-3</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924296&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년-2028년 김포시 정보보호시스템 통합유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">조달청 인천지방조달청 · 마감 2026-12-28 15:00:00</div></div></div>
+        </div>
+        <div class="home-sub-split">
+          <div class="home-widget">
+            <div class="widget-head"><h3>사업분야별 공고 비중</h3></div>
+            <div class="bar-row"><div class="bar-label"><span>ICT·인프라</span><span>759건 (58%)</span></div><div class="bar-track"><div class="bar-fill" style="width:57.5%"></div></div></div><div class="bar-row"><div class="bar-label"><span>교육·연구장비</span><span>315건 (24%)</span></div><div class="bar-track"><div class="bar-fill" style="width:23.9%"></div></div></div><div class="bar-row"><div class="bar-label"><span>확인필요</span><span>120건 (9%)</span></div><div class="bar-track"><div class="bar-fill" style="width:9.1%"></div></div></div><div class="bar-row"><div class="bar-label"><span>방송·영상·음향</span><span>116건 (9%)</span></div><div class="bar-track"><div class="bar-fill" style="width:8.8%"></div></div></div><div class="bar-row"><div class="bar-label"><span>ODA사업</span><span>9건 (1%)</span></div><div class="bar-track"><div class="bar-fill" style="width:0.7%"></div></div></div>
+          </div>
+          <div class="home-widget">
+            <div class="widget-head"><h3>예산 규모 분포 (본규격)</h3></div>
+            <div class="bar-row"><div class="bar-label"><span>1억 미만</span><span>399건 (55%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:55.0%"></div></div></div><div class="bar-row"><div class="bar-label"><span>1억 ~ 5억</span><span>218건 (30%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:30.1%"></div></div></div><div class="bar-row"><div class="bar-label"><span>5억 ~ 10억</span><span>55건 (8%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:7.6%"></div></div></div><div class="bar-row"><div class="bar-label"><span>10억 이상</span><span>53건 (7%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:7.3%"></div></div></div>
+          </div>
+        </div>
+        <div class="home-widget">
+          <div class="widget-head"><h3>KOICA 발주계획 주요 현황</h3><button class="link-btn" onclick="openViewByName('koica')">전체보기</button></div>
+          <div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">인도네시아 재난대응 공공의료 훈련 역량강화사업 기자재 공급 및 설치</div><div class="home-item-sub">인도네시아 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">페루 쿠스코시 폐기물 통합관리체계 구축 및 자원순환 선진화 사업(&#x27;22-&#x27;29/537만불)</div><div class="home-item-sub">페루 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">페루 아마존 지역 원헬스 기반 매개체 감염병 대응역량 및 보건의료체계 강화사업 보건소 기자재 구매</div><div class="home-item-sub">페루 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">몽골 날라흐구 폐광산지역 지속가능한 생태환경 조성을 통한 녹색 산업 혁신 생태계 구축사업(24-29/1,000만불) 광해복구 시공 설계 감리</div><div class="home-item-sub">몽골 · 예정 202701</div></div></div>
+        </div>
       </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>관심키워드 사업</h3><button class="link-btn" onclick="openViewByName('g2b', 3)">전체보기</button></div>
-        <div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924857&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 부천도시공사 네트워크 및 보안장비 유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">부천도시공사 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924841&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027 제2차 글로벌 협력대학 네트워크 구축 워크숍 운영 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">중앙대학교 산학협력단 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01920845&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 어업지도선 네트워크 및 CCTV 유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">해양수산부 동해어업관리단 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01923348&amp;bidPbancOrd=000" target="_blank" rel="noopener">충남대학교병원 노후 네트워크 장비 교체 사업<span class="ext-ico">↗</span></a></div><div class="home-item-sub">충남대학교병원 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01923310&amp;bidPbancOrd=000" target="_blank" rel="noopener">(2026/27 KSP-IDB 공동컨설팅) 벨리즈 공중보건 분야 디지털화 지원<span class="ext-ico">↗</span></a></div><div class="home-item-sub">한국수출입은행 · 키워드: 수출입은행</div></div></div>
-      </div>
-    </div>
-    <div class="home-grid-3">
-      <div class="home-widget">
-        <div class="widget-head"><h3>사업분야별 공고 비중</h3></div>
-        <div class="bar-row"><div class="bar-label"><span>ICT·인프라</span><span>759건 (58%)</span></div><div class="bar-track"><div class="bar-fill" style="width:57.5%"></div></div></div><div class="bar-row"><div class="bar-label"><span>교육·연구장비</span><span>315건 (24%)</span></div><div class="bar-track"><div class="bar-fill" style="width:23.9%"></div></div></div><div class="bar-row"><div class="bar-label"><span>확인필요</span><span>120건 (9%)</span></div><div class="bar-track"><div class="bar-fill" style="width:9.1%"></div></div></div><div class="bar-row"><div class="bar-label"><span>방송·영상·음향</span><span>116건 (9%)</span></div><div class="bar-track"><div class="bar-fill" style="width:8.8%"></div></div></div><div class="bar-row"><div class="bar-label"><span>ODA사업</span><span>9건 (1%)</span></div><div class="bar-track"><div class="bar-fill" style="width:0.7%"></div></div></div>
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>예산 규모 분포 (본규격)</h3></div>
-        <div class="bar-row"><div class="bar-label"><span>1억 미만</span><span>399건 (55%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:55.0%"></div></div></div><div class="bar-row"><div class="bar-label"><span>1억 ~ 5억</span><span>218건 (30%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:30.1%"></div></div></div><div class="bar-row"><div class="bar-label"><span>5억 ~ 10억</span><span>55건 (8%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:7.6%"></div></div></div><div class="bar-row"><div class="bar-label"><span>10억 이상</span><span>53건 (7%)</span></div><div class="bar-track"><div class="bar-fill blue" style="width:7.3%"></div></div></div>
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>찜한공고 진행상태</h3><button class="link-btn" onclick="openViewByName('g2b', 4)">관리</button></div>
-        <div class="status-pill-row"><span class="st-badge st-check">확인중</span><span>2건</span></div>
-      </div>
-    </div>
-    <div class="home-grid-2">
-      <div class="home-widget">
-        <div class="widget-head"><h3>KOICA 발주계획 주요 현황</h3><button class="link-btn" onclick="openViewByName('koica')">전체보기</button></div>
-        <div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">인도네시아 재난대응 공공의료 훈련 역량강화사업 기자재 공급 및 설치</div><div class="home-item-sub">인도네시아 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">페루 쿠스코시 폐기물 통합관리체계 구축 및 자원순환 선진화 사업(&#x27;22-&#x27;29/537만불)</div><div class="home-item-sub">페루 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">페루 아마존 지역 원헬스 기반 매개체 감염병 대응역량 및 보건의료체계 강화사업 보건소 기자재 구매</div><div class="home-item-sub">페루 · 예정 202701</div></div></div><div class="home-item"><span class="st-badge st-hold">대기중</span><div class="home-item-body"><div class="home-item-title">몽골 날라흐구 폐광산지역 지속가능한 생태환경 조성을 통한 녹색 산업 혁신 생태계 구축사업(24-29/1,000만불) 광해복구 시공 설계 감리</div><div class="home-item-sub">몽골 · 예정 202701</div></div></div>
-      </div>
-      <div class="home-widget">
-        <div class="widget-head"><h3>주간 업무보고용 요약 복사</h3><button class="copy-btn big" onclick="copyWeekly()">전체 복사</button></div>
-        <textarea id="weeklySummaryBox" readonly>[입찰 모니터링 주간 요약 - 2026-12-25]
+
+      <div class="home-col">
+        <div class="home-widget">
+          <div class="widget-head"><h3>관심키워드 사업</h3><button class="link-btn" onclick="openViewByName('g2b', 3)">전체보기</button></div>
+          <div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924857&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 부천도시공사 네트워크 및 보안장비 유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">부천도시공사 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01924841&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027 제2차 글로벌 협력대학 네트워크 구축 워크숍 운영 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">중앙대학교 산학협력단 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01920845&amp;bidPbancOrd=000" target="_blank" rel="noopener">2027년 어업지도선 네트워크 및 CCTV 유지관리 용역<span class="ext-ico">↗</span></a></div><div class="home-item-sub">해양수산부 동해어업관리단 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01923348&amp;bidPbancOrd=000" target="_blank" rel="noopener">충남대학교병원 노후 네트워크 장비 교체 사업<span class="ext-ico">↗</span></a></div><div class="home-item-sub">충남대학교병원 · 키워드: 네트워크</div></div></div><div class="home-item"><span class="st-badge st-quote">본규격</span><div class="home-item-body"><div class="home-item-title"><a class="bid-link" href="https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=R26BK01923310&amp;bidPbancOrd=000" target="_blank" rel="noopener">(2026/27 KSP-IDB 공동컨설팅) 벨리즈 공중보건 분야 디지털화 지원<span class="ext-ico">↗</span></a></div><div class="home-item-sub">한국수출입은행 · 키워드: 수출입은행</div></div></div>
+        </div>
+        <div class="home-widget">
+          <div class="widget-head"><h3>찜한공고 진행상태</h3><button class="link-btn" onclick="openViewByName('g2b', 4)">관리</button></div>
+          <div class="status-pill-row"><span class="st-badge st-check">확인중</span><span>2건</span></div>
+        </div>
+        <div class="home-widget widget-fill">
+          <div class="widget-head"><h3>주간 활동 현황</h3><button class="copy-btn big" onclick="copyWeekly()">전체 복사</button></div>
+          <textarea id="weeklySummaryBox" readonly>[주간 활동 현황 - 2026-12-25]
 
 1. 찜한 공고 진행 현황
 - [확인중] 2026년~2027년도 수질예측 및 수질오염사고대응 예측시스템 유지관리(장기계속 2차) (기후에너지환경부 국립환경과학원)
@@ -247,6 +258,7 @@
 - [본규격] 콜롬비아 메데인시 자원순환형 폐기물 관리 및 온실가스 감축 사업 PMC 용역 (한국국제협력단)
 - [본규격] 네트워크 공격 대응을 위한 침입감내 기술 (국방과학연구소)
 - [본규격] 2027-2028 대외무상원조협력사업 공여물품 전담검사 용역 (한국국제협력단)</textarea>
+        </div>
       </div>
     </div></section>
 
@@ -467,6 +479,8 @@ o 사업진척도 및 이슈 사항 보고</td><td class="ctr">대기중</td><td
 </div>
 <script>
   const titles = { home: '홈', g2b: '나라장터 공고 모니터링', koica: '코이카 발주계획', stats: '낙찰 통계', links: '유관기관 바로가기', admin: '관리자 메뉴' };
+  let currentTabIdx = 0;
+
   function toggleMenu(forceState) {
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('backdrop');
@@ -474,30 +488,81 @@ o 사업진척도 및 이슈 사항 보고</td><td class="ctr">대기중</td><td
     sb.classList.toggle('open', willOpen);
     bd.classList.toggle('open', willOpen);
   }
-  function openView(name, btn) {
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
+
+  function renderView(name, tabIdx) {
+    if (!titles[name]) name = 'home';
+    document.querySelectorAll('.nav-btn').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-view') === name);
+    });
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('view-' + name).classList.add('active');
     document.getElementById('pageTitle').textContent = titles[name] || '';
+    if (name === 'g2b' && typeof tabIdx === 'number') {
+      renderTab(tabIdx);
+    }
     toggleMenu(false);
+    window.scrollTo(0, 0);
   }
+
+  function pushViewState(name, tabIdx) {
+    const hash = (name === 'g2b' && typeof tabIdx === 'number') ? `#g2b-${tabIdx}` : `#${name}`;
+    if (location.hash !== hash) {
+      history.pushState({ view: name, tab: (typeof tabIdx === 'number' ? tabIdx : null) }, '', hash);
+    }
+  }
+
+  function openView(name, btn) {
+    const tabIdx = (name === 'g2b') ? currentTabIdx : null;
+    pushViewState(name, tabIdx);
+    renderView(name, tabIdx);
+  }
+
   function openViewByName(name, tabIdx) {
-    const btn = document.querySelector(`.nav-btn[data-view="${name}"]`);
-    openView(name, btn);
-    if (typeof tabIdx === 'number') openTab(tabIdx);
+    const resolvedTab = (typeof tabIdx === 'number') ? tabIdx : (name === 'g2b' ? currentTabIdx : null);
+    pushViewState(name, resolvedTab);
+    renderView(name, resolvedTab);
   }
+
   function jumpToSearch() {
     const q = (document.getElementById('homeQuickSearch')?.value || '').trim();
     openViewByName('g2b', 2);
     document.getElementById('searchBox').value = q;
     applyFilter();
   }
-  function openTab(idx) {
+
+  function renderTab(idx) {
+    currentTabIdx = idx;
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
     document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
     applyFilter();
   }
+
+  function openTab(idx) {
+    pushViewState('g2b', idx);
+    renderTab(idx);
+  }
+
+  function parseHash(hashStr) {
+    const h = (hashStr || '').replace(/^#/, '');
+    if (!h) return { view: 'home', tab: null };
+    if (h.startsWith('g2b-')) {
+      const n = parseInt(h.slice(4), 10);
+      return { view: 'g2b', tab: isNaN(n) ? 0 : n };
+    }
+    return { view: titles[h] ? h : 'home', tab: null };
+  }
+
+  window.addEventListener('popstate', (e) => {
+    const st = e.state || parseHash(location.hash);
+    renderView(st.view || 'home', st.tab);
+  });
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const initial = parseHash(location.hash);
+    history.replaceState(initial, '', location.hash || '#home');
+    renderView(initial.view, initial.tab);
+  });
+
   function applyFilter() {
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
@@ -530,7 +595,7 @@ o 사업진척도 및 이슈 사항 보고</td><td class="ctr">대기중</td><td
     const box = document.getElementById('weeklySummaryBox');
     if (!box) return;
     navigator.clipboard.writeText(box.value).then(() => {
-      alert('주간 업무보고 요약이 복사되었습니다.');
+      alert('주간 활동 현황이 복사되었습니다.');
     });
   }
   function sortTable(th, colIdx) {
