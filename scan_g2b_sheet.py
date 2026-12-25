@@ -929,9 +929,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             urls = [u for u in urls if u.startswith("http")]
             if not urls:
                 return "-"
-        if len(urls) == 1:
+            if len(urls) == 1:
                 return f'<a class="dl-btn" href="{html.escape(urls[0])}" target="_blank" rel="noopener">규격서1</a>'
-                return " ".join(f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>' for i, u in enumerate(urls))
+            return " ".join(f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>' for i, u in enumerate(urls))
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
