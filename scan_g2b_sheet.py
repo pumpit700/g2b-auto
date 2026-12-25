@@ -97,6 +97,16 @@ def norm_title_key(text):
     t = re.sub(r"\[[^\]]*\]", "", t)
     return re.sub(r"[^\w]", "", t).upper()
 
+def stage_rank(stage_text):
+    s = str(stage_text or "")
+    if "본규격" in s or "본공고" in s:
+        return 3
+    if "사전규격" in s:
+        return 2
+    if "발주계획" in s:
+        return 1
+    return 0
+
 def extract_key_from_row(row_dict):
     for no_col in ("공고번호", "사전규격등록번호", "발주계획번호", "공고/등록번호"):
         val = str(row_dict.get(no_col, "") or "").strip()
@@ -371,14 +381,36 @@ def load_and_sync_favorites_gsheet(sh):
             })
             newly_added += 1
 
-    df_fav = pd.DataFrame(fav_records).drop_duplicates(subset=["고유키"], keep="first") if fav_records else pd.DataFrame()
+    # 동일 사업명이 여러 단계에 중복되면 가장 높은 단계(본규격 > 사전규격 > 발주계획)만 유지
+    dedup_by_title = {}
+    no_title_records = []
+    for r in fav_records:
+        t_key = norm_title_key(r.get("사업명", ""))
+        if not t_key:
+            no_title_records.append(r)
+            continue
+        cur_rank = stage_rank(r.get("원본시트", ""))
+        cur_dt = str(r.get("등록일시", "") or "")
+        if t_key not in dedup_by_title:
+            dedup_by_title[t_key] = r
+        else:
+            prev = dedup_by_title[t_key]
+            prev_rank = stage_rank(prev.get("원본시트", ""))
+            prev_dt = str(prev.get("등록일시", "") or "")
+            if (cur_rank > prev_rank) or (cur_rank == prev_rank and cur_dt > prev_dt):
+                if not str(r.get("진행상태", "")).strip() and str(prev.get("진행상태", "")).strip():
+                    r["진행상태"] = prev["진행상태"]
+                dedup_by_title[t_key] = r
+
+    merged_favs = list(dedup_by_title.values()) + no_title_records
+    df_fav = pd.DataFrame(merged_favs).drop_duplicates(subset=["고유키"], keep="first") if merged_favs else pd.DataFrame()
     fav_keys = set(df_fav["고유키"].astype(str).tolist()) if not df_fav.empty else set()
     fav_title_keys = {
         norm_title_key(t)
         for t in (df_fav["사업명"].astype(str).tolist() if not df_fav.empty and "사업명" in df_fav.columns else [])
         if norm_title_key(t)
     }
-    print(f"   -> 찜한 공고 동기화 완료 (총 {len(df_fav)}건 / 신규 추가 {newly_added}건)")
+    print(f"   -> 찜한 공고 동기화 및 중복 제거 완료 (총 {len(df_fav)}건 / 신규 추가 {newly_added}건)")
     return df_fav, fav_keys, fav_title_keys
 
 def load_and_style_watchlist_keywords_gsheet(sh):
@@ -529,7 +561,7 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드
+# 통합 웹 대시보드 (PC + 모바일 반응형)
 # ==========================================
 def resolve_direct_bid_link(row):
     for key in ("공고링크", "바로가기링크", "링크"):
@@ -644,7 +676,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
             <input type="search" id="koicaSearch" placeholder="수원국·발주명 검색..." oninput="filterKoica()">
           </div>
         </div>
-        <div style="padding:14px 20px;">
+        <div class="panel-pad">
           <div class="table-wrap">
             <table id="koicaTable">
               <thead><tr>{k_th}</tr></thead>
@@ -675,20 +707,20 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>입찰 모니터링 통합 대시보드</title>
 <style>
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; min-height: 100vh; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; min-height: 100vh; -webkit-text-size-adjust: 100%; }}
   .backdrop {{ display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 90; }}
   .backdrop.open {{ display: block; }}
-  .sidebar {{ position: fixed; top: 0; left: 0; height: 100vh; width: 240px; background: #163858; color: #fff; display: flex; flex-direction: column; padding: 14px 0; transform: translateX(-100%); transition: transform 0.22s ease; z-index: 100; box-shadow: 4px 0 18px rgba(0,0,0,0.2); }}
+  .sidebar {{ position: fixed; top: 0; left: 0; height: 100vh; width: 250px; background: #163858; color: #fff; display: flex; flex-direction: column; padding: 14px 0; transform: translateX(-100%); transition: transform 0.22s ease; z-index: 100; box-shadow: 4px 0 18px rgba(0,0,0,0.2); }}
   .sidebar.open {{ transform: translateX(0); }}
   .sidebar-head {{ display: flex; align-items: center; justify-content: space-between; padding: 4px 16px 14px; border-bottom: 1px solid rgba(255,255,255,0.15); margin-bottom: 10px; }}
   .sidebar .brand {{ font-size: 16px; font-weight: 800; }}
-  .close-btn {{ border: none; background: transparent; color: #dbeafe; font-size: 20px; cursor: pointer; padding: 2px 6px; border-radius: 4px; }}
+  .close-btn {{ border: none; background: transparent; color: #dbeafe; font-size: 22px; cursor: pointer; padding: 2px 8px; border-radius: 4px; }}
   .close-btn:hover {{ background: rgba(255,255,255,0.12); color: #fff; }}
-  .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
+  .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 14px 18px; font-size: 14.5px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
   .nav-btn:hover {{ background: rgba(255,255,255,0.08); color: #fff; }}
   .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
   .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
@@ -700,20 +732,22 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   header h1 {{ margin: 0; font-size: 18px; }}
   .header-right {{ display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }}
   header .meta {{ font-size: 11.5px; opacity: 0.94; text-align: right; line-height: 1.2; }}
-  .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
+  .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }}
   .sheet-btn:hover {{ background: #e2e8f0; }}
   .view {{ display: none; }}
   .view.active {{ display: block; }}
   .toolbar {{ background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; }}
+  .tabs-scroll {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+  .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; white-space: nowrap; flex-shrink: 0; }}
   .tab-btn.active {{ background: #1F4E78; color: #fff; border-color: #1F4E78; }}
   .tab-btn .cnt {{ font-weight: 400; opacity: 0.85; margin-left: 4px; }}
   .filters {{ margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }}
-  input[type="search"], select {{ padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }}
+  input[type="search"], select {{ padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; background: #fff; }}
   input[type="search"] {{ width: 220px; }}
   .panel {{ display: none; padding: 14px 20px; }}
   .panel.active {{ display: block; }}
-  .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 140px); }}
+  .panel-pad {{ padding: 14px 20px; }}
+  .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 140px); -webkit-overflow-scrolling: touch; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
   thead th {{ position: sticky; top: 0; background: #1F4E78; color: #fff; padding: 9px 10px; border: 1px solid #2b5f8f; white-space: nowrap; z-index: 1; }}
   tbody td {{ padding: 7px 10px; border: 1px solid #e2e8f0; vertical-align: middle; }}
@@ -752,6 +786,32 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .admin-btn.amber {{ background: #b45309; color: #fff !important; }}
   .admin-btn.amber:hover {{ background: #92400e; }}
   .muted {{ color: #64748b; font-size: 13px; }}
+
+  /* ==========================================
+     모바일 반응형 최적화 (768px 이하 화면)
+     ========================================== */
+  @media (max-width: 768px) {{
+    header {{ padding: 10px 12px; gap: 8px; }}
+    header h1 {{ font-size: 16px; }}
+    .header-right {{ width: 100%; justify-content: space-between; gap: 8px; }}
+    header .meta {{ font-size: 11px; text-align: left; line-height: 1.25; }}
+    .sheet-btn {{ padding: 6px 10px; font-size: 12px; }}
+    .toolbar {{ padding: 10px 12px; gap: 10px; flex-direction: column; align-items: stretch; }}
+    .tabs-scroll {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }}
+    .tabs-scroll::-webkit-scrollbar {{ display: none; }}
+    .tab-btn {{ padding: 8px 12px; font-size: 12.5px; }}
+    .filters {{ margin-left: 0; width: 100%; flex-wrap: nowrap; }}
+    select {{ width: 115px; flex-shrink: 0; font-size: 13px; padding: 8px 6px; }}
+    input[type="search"] {{ flex: 1; width: auto; min-width: 0; font-size: 13px; padding: 8px 10px; }}
+    .panel, .panel-pad {{ padding: 8px 10px; }}
+    .table-wrap {{ max-height: calc(100vh - 185px); border-radius: 6px; }}
+    table {{ font-size: 12px; }}
+    thead th {{ padding: 8px; font-size: 12px; }}
+    tbody td {{ padding: 8px; }}
+    .dl-btn {{ padding: 5px 10px; font-size: 11.5px; }}
+    .info-card {{ margin: 12px; padding: 16px; }}
+    .admin-grid {{ padding: 12px; gap: 12px; grid-template-columns: 1fr; }}
+  }}
 </style>
 </head>
 <body>
@@ -779,7 +839,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 
   <section id="view-g2b" class="view active">
     <div class="toolbar">
-      {"".join(tab_buttons)}
+      <div class="tabs-scroll">{"".join(tab_buttons)}</div>
       <div class="filters">
         <select id="catFilter" onchange="applyFilter()">
           <option value="">전체 분야</option>
@@ -1070,6 +1130,26 @@ if watch_keywords:
                 "바로가기링크": str(b.get("bidNtceUrl", "")).strip(),
             })
 
+# 동일 사업명이 여러 단계에 중복되면 가장 높은 단계(본규격 > 사전규격 > 발주계획) 1개만 유지
+dedup_track = {}
+no_title_track = []
+for item in tracking_results:
+    t_key = norm_title_key(item.get("사업명", ""))
+    if not t_key:
+        no_title_track.append(item)
+        continue
+    cur_rank = stage_rank(item.get("현재단계", ""))
+    cur_dt = str(item.get("등록일시", "") or "")
+    if t_key not in dedup_track:
+        dedup_track[t_key] = item
+    else:
+        prev = dedup_track[t_key]
+        prev_rank = stage_rank(prev.get("현재단계", ""))
+        prev_dt = str(prev.get("등록일시", "") or "")
+        if (cur_rank > prev_rank) or (cur_rank == prev_rank and cur_dt > prev_dt):
+            dedup_track[t_key] = item
+
+tracking_results = list(dedup_track.values()) + no_title_track
 stage_order = {"본규격": 0, "사전규격": 1, "발주계획": 2}
 tracking_results.sort(key=lambda x: x.get("등록일시", ""), reverse=True)
 tracking_results.sort(key=lambda x: stage_order.get(x.get("현재단계", ""), 9))
