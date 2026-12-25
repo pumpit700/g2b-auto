@@ -481,18 +481,21 @@ def _classify_batch(batch_texts):
     except Exception:
         return {}
 
+# RPM(분당 15회) 한도 초과 방지를 위해 순차 호출 + 간격 조절
 def populate_ai_cache_parallel(all_texts):
     uncached = list({t for t in all_texts if t and t not in ai_cache})
     if not uncached:
         return
-    print(f"   -> AI 분류 {len(uncached)}건 병렬 처리 중...")
     batches = [uncached[i:i + 200] for i in range(0, len(uncached), 200)]
-    with ThreadPoolExecutor(max_workers=min(4, len(batches))) as ex:
-        for res in ex.map(_classify_batch, batches):
-            ai_cache.update(res)
+    print(f"   -> AI 분류 {len(uncached)}건 ({len(batches)}회 분할, 속도 조절 적용) 처리 중...")
+    for idx, batch in enumerate(batches):
+        res = _classify_batch(batch)
+        ai_cache.update(res)
+        if idx < len(batches) - 1:
+            time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 (좌측 3개 메뉴 + 관리자 메뉴 + 숨김 링크 + 중복 공고링크 열 숨김)
+# 통합 웹 대시보드 (토글형 좌측 메뉴 + 운영시간 표기 + 숨김 링크 + 중복 공고링크 열 숨김)
 # ==========================================
 def resolve_title_link(tab_name, row, title_text):
     for key in ("공고링크", "바로가기링크", "링크", "규격서링크1"):
@@ -589,7 +592,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         <div class="info-card">
           <h2>코이카 발주계획</h2>
           <p>아직 업로드된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p>
-          <p>왼쪽 <strong>관리자 메뉴 → 코이카 엑셀 업로드</strong>에서 파일을 올려주시면 다음 갱신 때 동일한 표·링크·강조 표시가 여기에 나타납니다.</p>
+          <p>왼쪽 상단 <strong>☰ 메뉴 → 관리자 메뉴 → 코이카 엑셀 업로드</strong>에서 파일을 올려주시면 다음 갱신 때 동일한 표·링크·강조 표시가 여기에 나타납니다.</p>
         </div>'''
 
     sheet_btn_top = (
@@ -611,18 +614,27 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 <title>입찰 모니터링 통합 대시보드</title>
 <style>
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; display: flex; min-height: 100vh; }}
-  .sidebar {{ width: 225px; background: #163858; color: #fff; flex-shrink: 0; display: flex; flex-direction: column; padding: 18px 0; }}
-  .sidebar .brand {{ padding: 0 18px 16px; font-size: 16px; font-weight: 800; border-bottom: 1px solid rgba(255,255,255,0.15); margin-bottom: 10px; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; min-height: 100vh; }}
+  .backdrop {{ display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 90; }}
+  .backdrop.open {{ display: block; }}
+  .sidebar {{ position: fixed; top: 0; left: 0; height: 100vh; width: 240px; background: #163858; color: #fff; display: flex; flex-direction: column; padding: 14px 0; transform: translateX(-100%); transition: transform 0.22s ease; z-index: 100; box-shadow: 4px 0 18px rgba(0,0,0,0.2); }}
+  .sidebar.open {{ transform: translateX(0); }}
+  .sidebar-head {{ display: flex; align-items: center; justify-content: space-between; padding: 4px 16px 14px; border-bottom: 1px solid rgba(255,255,255,0.15); margin-bottom: 10px; }}
+  .sidebar .brand {{ font-size: 16px; font-weight: 800; }}
+  .close-btn {{ border: none; background: transparent; color: #dbeafe; font-size: 20px; cursor: pointer; padding: 2px 6px; border-radius: 4px; }}
+  .close-btn:hover {{ background: rgba(255,255,255,0.12); color: #fff; }}
   .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
   .nav-btn:hover {{ background: rgba(255,255,255,0.08); color: #fff; }}
   .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
   .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
-  .main {{ flex: 1; min-width: 0; display: flex; flex-direction: column; }}
-  header {{ background: #1F4E78; color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
+  .main {{ width: 100%; min-width: 0; display: flex; flex-direction: column; }}
+  header {{ background: #1F4E78; color: #fff; padding: 12px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
+  .header-left {{ display: flex; align-items: center; gap: 12px; }}
+  .menu-toggle {{ border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.12); color: #fff; font-size: 18px; line-height: 1; padding: 6px 10px; border-radius: 6px; cursor: pointer; }}
+  .menu-toggle:hover {{ background: rgba(255,255,255,0.22); }}
   header h1 {{ margin: 0; font-size: 18px; }}
   .header-right {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
-  header .meta {{ font-size: 12px; opacity: 0.92; }}
+  header .meta {{ font-size: 12px; opacity: 0.94; }}
   .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
   .sheet-btn:hover {{ background: #e2e8f0; }}
   .view {{ display: none; }}
@@ -665,19 +677,15 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .admin-btn.amber {{ background: #b45309; color: #fff !important; }}
   .admin-btn.amber:hover {{ background: #92400e; }}
   .muted {{ color: #64748b; font-size: 13px; }}
-  @media (max-width: 768px) {{
-    body {{ flex-direction: column; }}
-    .sidebar {{ width: 100%; flex-direction: row; padding: 0; overflow-x: auto; }}
-    .sidebar .brand {{ display: none; }}
-    .nav-btn {{ border-left: none; border-bottom: 3px solid transparent; white-space: nowrap; }}
-    .nav-btn.active {{ border-bottom-color: #60a5fa; }}
-    .nav-btn.admin-nav {{ margin-top: 0; border-top: none; padding-top: 12px; }}
-  }}
 </style>
 </head>
 <body>
-<nav class="sidebar">
-  <div class="brand">입찰 통합 대시보드</div>
+<div id="backdrop" class="backdrop" onclick="toggleMenu(false)"></div>
+<nav id="sidebar" class="sidebar">
+  <div class="sidebar-head">
+    <div class="brand">입찰 통합 대시보드</div>
+    <button class="close-btn" onclick="toggleMenu(false)" aria-label="메뉴 닫기">×</button>
+  </div>
   <button class="nav-btn active" onclick="openView('g2b', this)">나라장터 공고 모니터링</button>
   <button class="nav-btn" onclick="openView('match', this)">모델매칭</button>
   <button class="nav-btn" onclick="openView('koica', this)">코이카 발주계획</button>
@@ -685,7 +693,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 </nav>
 <div class="main">
   <header>
-    <h1 id="pageTitle">나라장터 공고 모니터링</h1>
+    <div class="header-left">
+      <button class="menu-toggle" onclick="toggleMenu()" aria-label="메뉴 열기/닫기">☰</button>
+      <h1 id="pageTitle">나라장터 공고 모니터링</h1>
+    </div>
     <div class="header-right">
       {sheet_btn_top}
       <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST) | 운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
@@ -748,12 +759,20 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 </div>
 <script>
   const titles = {{ g2b: '나라장터 공고 모니터링', match: '모델매칭', koica: '코이카 발주계획', admin: '관리자 메뉴' }};
+  function toggleMenu(forceState) {{
+    const sb = document.getElementById('sidebar');
+    const bd = document.getElementById('backdrop');
+    const willOpen = (typeof forceState === 'boolean') ? forceState : !sb.classList.contains('open');
+    sb.classList.toggle('open', willOpen);
+    bd.classList.toggle('open', willOpen);
+  }}
   function openView(name, btn) {{
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('view-' + name).classList.add('active');
     document.getElementById('pageTitle').textContent = titles[name] || '';
+    toggleMenu(false);
   }}
   function openTab(idx) {{
     document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
