@@ -783,8 +783,11 @@ def build_org_history_map(df_awards):
     if df_awards is None or df_awards.empty or "수요기관" not in df_awards.columns:
         return org_map
     df = df_awards.copy()
-    df["_rate"] = df["투찰률(%)"].apply(parse_num_safe) if "투찰률(%)" in df.columns else 0.0
+df["_rate"] = df["투찰률(%)"].apply(parse_num_safe) if "투찰률(%)" in df.columns else 0.0
     df["_amt"] = df["낙찰금액"].apply(parse_num_safe) if "낙찰금액" in df.columns else 0.0
+    if "개찰일시" in df.columns:
+        df["_dt"] = df["개찰일시"].apply(parse_date_safe)
+        df = df[df["_dt"].apply(lambda d: d is None or award_cutoff_date <= d <= today_date)].copy()
 
     for org, grp in df.groupby("수요기관"):
         org_s = str(org or "").strip()
@@ -815,8 +818,7 @@ def build_org_history_map(df_awards):
         org_map[org_s] = {
             "count": int(len(grp)),
             "avg_rate": avg_rate,
-            "period": f"{min_dt} ~ {max_dt}" if min_dt != "알수없음" else f"최근 {AWARD_KEEP_DAYS}일 누적 수집분",
-            "details": details,
+"period": f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')} (데이터 {min_dt} ~ {max_dt})" if min_dt != "알수없음" else f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')}",            "details": details,
         }
     return org_map
 
@@ -1748,8 +1750,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
           <div><strong>수집 낙찰 건수:</strong> ${{info.count}}건</div>
           <div><strong>평균 투찰률:</strong> ${{info.avg_rate ? info.avg_rate + '%' : '알수없음'}} <span class="muted">(예정가격 대비 낙찰금액 비율 평균)</span></div>
         </div>
-        <div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">전체 낙찰 내역 (${{info.details.length}}건)</div>
-        <div>${{itemsHtml || '<div class="muted">알수없음</div>'}}</div>
+<div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">전체 낙찰 내역 (${{info.details.length}}건)</div>
+        <div style="max-height:46vh; overflow-y:auto; padding-right:6px;">${{itemsHtml || '<div class="muted">알수없음</div>'}}</div>
       `;
     }}
     document.getElementById('orgModal').classList.add('open');
