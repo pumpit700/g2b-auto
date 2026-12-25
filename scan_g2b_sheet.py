@@ -571,7 +571,7 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 (홈 대시보드 기본 화면 + 전 기능)
+# 통합 웹 대시보드 ('홈' 기본 화면 / '요약 대시보드' 제거)
 # ==========================================
 def resolve_direct_bid_link(row):
     for key in ("공고링크", "바로가기링크", "링크"):
@@ -713,9 +713,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
             return f"{int(v):,}"
         return html.escape(str(v))
 
-    # ==========================================
-    # 홈 화면 대시보드 데이터 계산
-    # ==========================================
     df_plan_tmp = tabs_dict.get("1. 발주계획", pd.DataFrame())
     df_pre_tmp = tabs_dict.get("2. 사전규격", pd.DataFrame())
     df_bid_tmp = tabs_dict.get("3. 본규격", pd.DataFrame())
@@ -744,13 +741,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     if not urgent_html:
         urgent_html = '<div class="muted" style="padding:12px 0;">마감 임박 공고가 없습니다.</div>'
 
-    # 관심키워드 오늘 신규 리스트
     track_today_html = ""
     if not df_track_tmp.empty:
-        t_cnt = 0
-        for _, r in df_track_tmp.iterrows():
-            if t_cnt >= 5:
-                break
+        for _, r in df_track_tmp.head(5).iterrows():
             stage = str(r.get("현재단계", "")).strip()
             stage_cls = {"본규격": "st-quote", "사전규격": "st-check", "발주계획": "st-hold"}.get(stage, "st-default")
             title = str(r.get("사업명", ""))
@@ -758,11 +751,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
             url = resolve_direct_bid_link(r)
             t_html = f'<a class="bid-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(title)}<span class="ext-ico">↗</span></a>' if url else html.escape(title)
             track_today_html += f'<div class="home-item"><span class="st-badge {stage_cls}">{html.escape(stage)}</span><div class="home-item-body"><div class="home-item-title">{t_html}</div><div class="home-item-sub">{html.escape(org)} · 키워드: {html.escape(str(r.get("매칭키워드", "")))}</div></div></div>'
-            t_cnt += 1
     if not track_today_html:
         track_today_html = '<div class="muted" style="padding:12px 0;">매칭된 관심키워드 사업이 없습니다.</div>'
 
-    # 찜한공고 상태별 집계
     status_counts = {}
     if not df_fav_tmp.empty and "진행상태" in df_fav_tmp.columns:
         for st in STATUS_OPTIONS:
@@ -774,7 +765,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     quote_cnt = status_counts.get("견적중", 0)
     check_cnt = status_counts.get("확인중", 0)
 
-    # 사업분야별 비중 가로 막대그래프 (본규격+사전규격+발주계획)
     cat_counts = {}
     for df_tmp in (df_plan_tmp, df_pre_tmp, df_bid_tmp):
         if not df_tmp.empty and "사업분야" in df_tmp.columns:
@@ -782,14 +772,11 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
                 if c_val and c_val != "제외":
                     cat_counts[c_val] = cat_counts.get(c_val, 0) + 1
     total_cat = max(sum(cat_counts.values()), 1)
-    cat_bar_html = ""
-    for c_name, c_cnt in sorted(cat_counts.items(), key=lambda x: x[1], reverse=True):
-        pct = c_cnt / total_cat * 100
-        cat_bar_html += f'<div class="bar-row"><div class="bar-label"><span>{html.escape(c_name)}</span><span>{c_cnt}건 ({pct:.0f}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:{pct:.1f}%"></div></div></div>'
-    if not cat_bar_html:
-        cat_bar_html = '<div class="muted">집계할 데이터가 없습니다.</div>'
+    cat_bar_html = "".join(
+        f'<div class="bar-row"><div class="bar-label"><span>{html.escape(c_name)}</span><span>{c_cnt}건 ({c_cnt/total_cat*100:.0f}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:{c_cnt/total_cat*100:.1f}%"></div></div></div>'
+        for c_name, c_cnt in sorted(cat_counts.items(), key=lambda x: x[1], reverse=True)
+    ) or '<div class="muted">집계할 데이터가 없습니다.</div>'
 
-    # 예산 규모 분포 (본규격 기준)
     amt_buckets = {"1억 미만": 0, "1억 ~ 5억": 0, "5억 ~ 10억": 0, "10억 이상": 0}
     if not df_bid_tmp.empty and "추정가격" in df_bid_tmp.columns:
         for v in df_bid_tmp["추정가격"]:
@@ -808,7 +795,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         for k, v in amt_buckets.items()
     )
 
-    # KOICA 임박/게시 사업 하이라이트
     koica_posted_cnt = 0
     koica_hl_html = ""
     if df_koica is not None and not df_koica.empty:
@@ -826,16 +812,13 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     if not koica_hl_html:
         koica_hl_html = '<div class="muted" style="padding:12px 0;">koica_plan.xlsx 데이터가 아직 없습니다.</div>'
 
-    # 주간 업무보고용 복사 텍스트
-    weekly_lines = [f"[입찰 모니터링 주간 요약 - {today.strftime('%Y-%m-%d')}]", ""]
-    weekly_lines.append("1. 찜한 공고 진행 현황")
+    weekly_lines = [f"[입찰 모니터링 주간 요약 - {today.strftime('%Y-%m-%d')}]", "", "1. 찜한 공고 진행 현황"]
     if not df_fav_tmp.empty:
         for _, r in df_fav_tmp.head(10).iterrows():
             weekly_lines.append(f"- [{r.get('진행상태', '확인중')}] {r.get('사업명', '')} ({r.get('발주/수요기관', '')})")
     else:
         weekly_lines.append("- 등록된 찜한 공고 없음")
-    weekly_lines.append("")
-    weekly_lines.append("2. 주요 관심키워드 사업")
+    weekly_lines.extend(["", "2. 주요 관심키워드 사업"])
     if not df_track_tmp.empty:
         for _, r in df_track_tmp.head(10).iterrows():
             weekly_lines.append(f"- [{r.get('현재단계', '')}] {r.get('사업명', '')} ({r.get('발주/수요기관', '')})")
@@ -849,32 +832,13 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
       <button type="button" onclick="jumpToSearch()">공고 검색</button>
     </div>
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">오늘 신규 (본규격·사전규격)</div>
-        <div class="kpi-val">{today_new_cnt}<span>건</span></div>
-      </div>
-      <div class="kpi-card urgent">
-        <div class="kpi-label">본규격 마감 임박 (3일 이내)</div>
-        <div class="kpi-val">{urgent_cnt}<span>건</span></div>
-      </div>
-      <div class="kpi-card blue">
-        <div class="kpi-label">찜한공고 견적중 / 확인중</div>
-        <div class="kpi-val">{quote_cnt}<span> / {check_cnt}건</span></div>
-      </div>
-      <div class="kpi-card green">
-        <div class="kpi-label">관심키워드 사업</div>
-        <div class="kpi-val">{len(df_track_tmp)}<span>건</span></div>
-      </div>
-      <div class="kpi-card amber">
-        <div class="kpi-label">KOICA 발주계획 (공고게시됨)</div>
-        <div class="kpi-val">{len(df_koica) if df_koica is not None else 0}<span> ({koica_posted_cnt}건)</span></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">최근 5일 낙찰결과</div>
-        <div class="kpi-val">{len(df_aw_tmp)}<span>건</span></div>
-      </div>
+      <div class="kpi-card"><div class="kpi-label">오늘 신규 (본규격·사전규격)</div><div class="kpi-val">{today_new_cnt}<span>건</span></div></div>
+      <div class="kpi-card urgent"><div class="kpi-label">본규격 마감 임박 (3일 이내)</div><div class="kpi-val">{urgent_cnt}<span>건</span></div></div>
+      <div class="kpi-card blue"><div class="kpi-label">찜한공고 견적중 / 확인중</div><div class="kpi-val">{quote_cnt}<span> / {check_cnt}건</span></div></div>
+      <div class="kpi-card green"><div class="kpi-label">관심키워드 사업</div><div class="kpi-val">{len(df_track_tmp)}<span>건</span></div></div>
+      <div class="kpi-card amber"><div class="kpi-label">KOICA 발주계획 (공고게시됨)</div><div class="kpi-val">{len(df_koica) if df_koica is not None else 0}<span> ({koica_posted_cnt}건)</span></div></div>
+      <div class="kpi-card"><div class="kpi-label">최근 5일 낙찰결과</div><div class="kpi-val">{len(df_aw_tmp)}<span>건</span></div></div>
     </div>
-
     <div class="home-grid-2">
       <div class="home-widget">
         <div class="widget-head"><h3>마감 임박 TOP 5 (본규격)</h3><button class="link-btn" onclick="openViewByName('g2b', 2)">전체보기</button></div>
@@ -885,7 +849,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         {track_today_html}
       </div>
     </div>
-
     <div class="home-grid-3">
       <div class="home-widget">
         <div class="widget-head"><h3>사업분야별 공고 비중</h3></div>
@@ -900,7 +863,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         {fav_status_html}
       </div>
     </div>
-
     <div class="home-grid-2">
       <div class="home-widget">
         <div class="widget-head"><h3>KOICA 발주계획 주요 현황</h3><button class="link-btn" onclick="openViewByName('koica')">전체보기</button></div>
@@ -920,7 +882,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         active = "active" if idx == 0 else ""
         cnt = len(df)
         tab_buttons.append(f'<button class="tab-btn {active}" onclick="openTab({idx})">{html.escape(tab_name)} <span class="cnt">{cnt}</span></button>')
-
         headers = [c for c in df.columns if c not in HIDE_COLS]
         th_html = "".join(f'<th class="sortable" onclick="sortTable(this, {ci})">{html.escape(c)}</th>' for ci, c in enumerate(headers))
         rows_html = []
@@ -969,70 +930,26 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         koica_section_html = f'''
         <div class="toolbar">
           <div style="font-weight:700;color:#1F4E78;">KOICA 2027년 기자재·구축 발주계획 (총 {len(df_koica)}건)</div>
-          <div class="filters">
-            <input type="search" id="koicaSearch" placeholder="수원국·발주명 검색..." oninput="filterKoica()">
-          </div>
+          <div class="filters"><input type="search" id="koicaSearch" placeholder="수원국·발주명 검색..." oninput="filterKoica()"></div>
         </div>
-        <div class="panel-pad">
-          <div class="table-wrap">
-            <table id="koicaTable">
-              <thead><tr>{k_th}</tr></thead>
-              <tbody>{"".join(k_rows)}</tbody>
-            </table>
-          </div>
-        </div>'''
+        <div class="panel-pad"><div class="table-wrap"><table id="koicaTable"><thead><tr>{k_th}</tr></thead><tbody>{"".join(k_rows)}</tbody></table></div></div>'''
     else:
-        koica_section_html = '''
-        <div class="info-card">
-          <h2>코이카 발주계획</h2>
-          <p>아직 자동 생성된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p>
-          <p><code>koica_plan_scan.py</code>와 <code>.github/workflows/run_koica.yml</code>을 등록하면 매일 아침 09:00(KST)에 자동으로 갱신됩니다.</p>
-        </div>'''
+        koica_section_html = '<div class="info-card"><h2>코이카 발주계획</h2><p>아직 자동 생성된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p></div>'
 
     stats_html = build_awards_stats_html(df_aw_tmp)
 
     links_html = '''
     <div class="admin-grid">
-      <div class="admin-card">
-        <h3>KOICA 전자조달</h3>
-        <p>연간 발주계획 및 입찰공고 직접 조회</p>
-        <a class="admin-btn primary" href="https://nebid.koica.go.kr/oep/orpl/orderPlanList.do" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
-      <div class="admin-card">
-        <h3>KOICA ODA 도서관</h3>
-        <p>수원국별 기수행 사업 예비조사·종료평가 자료</p>
-        <a class="admin-btn primary" href="https://lib.koica.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
-      <div class="admin-card">
-        <h3>한국수출입은행 (EDCF)</h3>
-        <p>대외경제협력기금 사업·입찰 정보 조회</p>
-        <a class="admin-btn primary" href="https://www.edcfkorea.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
-      <div class="admin-card">
-        <h3>NIA (한국지능정보사회진흥원)</h3>
-        <p>국내·해외 디지털 정부 및 ICT 사업 입찰</p>
-        <a class="admin-btn primary" href="https://www.nia.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
-      <div class="admin-card">
-        <h3>NIPA (정보통신산업진흥원)</h3>
-        <p>SW·AI·디지털 전환 및 글로벌 진출 사업</p>
-        <a class="admin-btn primary" href="https://www.nipa.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
-      <div class="admin-card">
-        <h3>KIAT (한국산업기술진흥원)</h3>
-        <p>산업기술 ODA 및 국제공동기술개발 사업</p>
-        <a class="admin-btn primary" href="https://www.kiat.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
-      </div>
+      <div class="admin-card"><h3>KOICA 전자조달</h3><p>연간 발주계획 및 입찰공고 직접 조회</p><a class="admin-btn primary" href="https://nebid.koica.go.kr/oep/orpl/orderPlanList.do" target="_blank" rel="noopener">바로가기 ↗</a></div>
+      <div class="admin-card"><h3>KOICA ODA 도서관</h3><p>수원국별 기수행 사업 예비조사·종료평가 자료</p><a class="admin-btn primary" href="https://lib.koica.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a></div>
+      <div class="admin-card"><h3>한국수출입은행 (EDCF)</h3><p>대외경제협력기금 사업·입찰 정보 조회</p><a class="admin-btn primary" href="https://www.edcfkorea.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a></div>
+      <div class="admin-card"><h3>NIA (한국지능정보사회진흥원)</h3><p>국내·해외 디지털 정부 및 ICT 사업 입찰</p><a class="admin-btn primary" href="https://www.nia.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a></div>
+      <div class="admin-card"><h3>NIPA (정보통신산업진흥원)</h3><p>SW·AI·디지털 전환 및 글로벌 진출 사업</p><a class="admin-btn primary" href="https://www.nipa.kr/" target="_blank" rel="noopener">바로가기 ↗</a></div>
+      <div class="admin-card"><h3>KIAT (한국산업기술진흥원)</h3><p>산업기술 ODA 및 국제공동기술개발 사업</p><a class="admin-btn primary" href="https://www.kiat.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a></div>
     </div>'''
 
-    sheet_btn_top = (
-        f'<a class="sheet-btn" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>'
-        if sheet_url else ""
-    )
-    sheet_admin_btn = (
-        f'<a class="admin-btn primary" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">나라장터 구글 시트 열기</a>'
-        if sheet_url else '<span class="muted">구글 시트 URL이 연결되지 않았습니다.</span>'
-    )
+    sheet_btn_top = f'<a class="sheet-btn" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>' if sheet_url else ""
+    sheet_admin_btn = f'<a class="admin-btn primary" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">나라장터 구글 시트 열기</a>' if sheet_url else '<span class="muted">구글 시트 URL이 연결되지 않았습니다.</span>'
     g2b_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_scan.yml"
     koica_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_koica.yml"
 
@@ -1168,7 +1085,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .admin-btn.amber:hover {{ background: #92400e; }}
   .muted {{ color: #64748b; font-size: 13px; }}
 
-  /* 모바일 반응형 최적화 (768px 이하) */
   @media (max-width: 768px) {{
     header {{ padding: 10px 12px; gap: 8px; }}
     header h1 {{ font-size: 16px; }}
@@ -1225,9 +1141,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     </div>
   </header>
 
-  <section id="view-home" class="view active">
-    {home_html}
-  </section>
+  <section id="view-home" class="view active">{home_html}</section>
 
   <section id="view-g2b" class="view">
     <div class="toolbar">
@@ -1253,17 +1167,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     {"".join(tab_panels)}
   </section>
 
-  <section id="view-koica" class="view">
-    {koica_section_html}
-  </section>
-
-  <section id="view-stats" class="view">
-    {stats_html}
-  </section>
-
-  <section id="view-links" class="view">
-    {links_html}
-  </section>
+  <section id="view-koica" class="view">{koica_section_html}</section>
+  <section id="view-stats" class="view">{stats_html}</section>
+  <section id="view-links" class="view">{links_html}</section>
 
   <section id="view-admin" class="view">
     <div class="info-card" style="margin-bottom:0;">
@@ -1271,33 +1177,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
       <p style="margin-bottom:0;">아래 버튼은 <strong>본인 구글 계정 / GitHub 계정</strong>으로 로그인된 상태에서만 수정·실행할 수 있습니다.</p>
     </div>
     <div class="admin-grid">
-      <div class="admin-card">
-        <h3>1. 나라장터 관리자</h3>
-        <p>구글 시트에서 <strong>찜 체크박스(☑)</strong> 클릭, <strong>5. 찜한공고 진행상태 드롭다운</strong>, <strong>관심키워드</strong>를 직접 수정합니다.</p>
-        {sheet_admin_btn}
-      </div>
-      <div class="admin-card">
-        <h3>2. 나라장터 강제 갱신</h3>
-        <p>30분 주기를 기다리지 않고 열린 GitHub 화면에서 <strong>Run workflow</strong>를 눌러 지금 즉시 갱신합니다.</p>
-        <a class="admin-btn amber" href="{html.escape(g2b_run_url)}" target="_blank" rel="noopener">나라장터 강제 갱신</a>
-      </div>
-      <div class="admin-card">
-        <h3>3. 코이카 강제 갱신</h3>
-        <p>매일 아침 09:00 자동 실행을 기다리지 않고 지금 즉시 <code>koica_plan.xlsx</code>를 새로 생성합니다.</p>
-        <a class="admin-btn green" href="{html.escape(koica_run_url)}" target="_blank" rel="noopener">코이카 강제 갱신</a>
-      </div>
+      <div class="admin-card"><h3>1. 나라장터 관리자</h3><p>구글 시트에서 <strong>찜 체크박스(☑)</strong> 클릭, <strong>5. 찜한공고 진행상태 드롭다운</strong>, <strong>관심키워드</strong>를 직접 수정합니다.</p>{sheet_admin_btn}</div>
+      <div class="admin-card"><h3>2. 나라장터 강제 갱신</h3><p>30분 주기를 기다리지 않고 열린 GitHub 화면에서 <strong>Run workflow</strong>를 눌러 지금 즉시 갱신합니다.</p><a class="admin-btn amber" href="{html.escape(g2b_run_url)}" target="_blank" rel="noopener">나라장터 강제 갱신</a></div>
+      <div class="admin-card"><h3>3. 코이카 강제 갱신</h3><p>매일 아침 09:00 자동 실행을 기다리지 않고 지금 즉시 <code>koica_plan.xlsx</code>를 새로 생성합니다.</p><a class="admin-btn green" href="{html.escape(koica_run_url)}" target="_blank" rel="noopener">코이카 강제 갱신</a></div>
     </div>
   </section>
 </div>
 <script>
-  const titles = {{
-    home: '홈',
-    g2b: '나라장터 공고 모니터링',
-    koica: '코이카 발주계획',
-    stats: '낙찰 통계',
-    links: '유관기관 바로가기',
-    admin: '관리자 메뉴'
-  }};
+  const titles = {{ home: '홈', g2b: '나라장터 공고 모니터링', koica: '코이카 발주계획', stats: '낙찰 통계', links: '유관기관 바로가기', admin: '관리자 메뉴' }};
   function toggleMenu(forceState) {{
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('backdrop');
@@ -1339,10 +1226,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
       const txt = tr.innerText.toLowerCase();
       const rowCat = tr.getAttribute('data-cat') || '';
       const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
-      const okQ = !q || txt.includes(q);
-      const okCat = !cat || rowCat === cat;
-      const okAmt = minAmt === 0 || rowAmt >= minAmt;
-      tr.style.display = (okQ && okCat && okAmt) ? '' : 'none';
+      tr.style.display = ((!q || txt.includes(q)) && (!cat || rowCat === cat) && (minAmt === 0 || rowAmt >= minAmt)) ? '' : 'none';
     }});
   }}
   function filterKoica() {{
@@ -1440,7 +1324,6 @@ raw_bids = results_map.get("bid_thng", []) + results_map.get("bid_servc", []) + 
 raw_awards = results_map.get("scs_thng", []) + results_map.get("scs_servc", []) + results_map.get("scs_frgcpt", [])
 print(f"   [완료] {time.time() - t1:.1f}초 (발주계획 {len(raw_plans)} / 사전규격 {len(raw_prespec)} / 본공고 {len(raw_bids)} / 낙찰결과 {len(raw_awards)}건)")
 
-# 2. AI 분류 (사전규격도 bizNm 우선 사용)
 print("2. 타겟 사업 분류 중...")
 filtered_plans = [p for p in raw_plans if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", "") or p.get("dminsttNm", ""))]
 filtered_prespec = [p for p in raw_prespec if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", ""))]
@@ -1688,9 +1571,6 @@ if not df_awards.empty:
         df_awards = df_awards[df_awards["_tmp_dt"].apply(lambda d: d is None or d >= cutoff_date)].copy()
         df_awards = df_awards.drop(columns=["_tmp_dt"]).sort_values(by="개찰일시", ascending=False)
 
-# ==========================================
-# 4. 구글 시트 업데이트 + index.html 동시 생성
-# ==========================================
 print("3. 구글 시트(1~6번 탭) 업데이트 및 체크박스/드롭다운/서식 적용 중...")
 
 TRACK_COLS = ["매칭키워드", "현재단계", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
@@ -1725,20 +1605,20 @@ if not df_awards.empty:
 
 df_koica, koica_links = load_koica_excel()
 
-if plan_results or prespec_results or bid_results:
-    generate_html_dashboard(
-        {
-            "1. 발주계획": df_plan_out,
-            "2. 사전규격": df_pre_out,
-            "3. 본규격": df_bid_out,
-            "4. 관심키워드 사업": df_track_out,
-            "5. 찜한공고": df_fav_out,
-            "6. 낙찰결과": df_awards if not df_awards.empty else pd.DataFrame(),
-        },
-        today.strftime("%Y-%m-%d %H:%M"),
-        sh.url,
-        df_koica,
-        koica_links,
-    )
+# 조건 없이 항상 index.html 생성하여 홈 화면 반영 보장
+generate_html_dashboard(
+    {
+        "1. 발주계획": df_plan_out,
+        "2. 사전규격": df_pre_out,
+        "3. 본규격": df_bid_out,
+        "4. 관심키워드 사업": df_track_out,
+        "5. 찜한공고": df_fav_out,
+        "6. 낙찰결과": df_awards if not df_awards.empty else pd.DataFrame(),
+    },
+    today.strftime("%Y-%m-%d %H:%M"),
+    sh.url,
+    df_koica,
+    koica_links,
+)
 
 print(f"\n전체 완료! 총 소요시간: {time.time() - t_start_all:.1f}초")
