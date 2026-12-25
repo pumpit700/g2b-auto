@@ -1903,9 +1903,6 @@ tasks = {
     "bid_thng": (bid_base, "getBidPblancListInfoThng02", "물품", None, 10),
     "bid_servc": (bid_base, "getBidPblancListInfoServc02", "용역", None, 10),
     "bid_frgcpt": (bid_base, "getBidPblancListInfoFrgcpt02", "외자", None, 10),
-    "scs_thng": (scs_base, "getScsbidListSttusThng", "물품", None, 10),
-    "scs_servc": (scs_base, "getScsbidListSttusServc", "용역", None, 10),
-    "scs_frgcpt": (scs_base, "getScsbidListSttusFrgcpt", "외자", None, 10),
 }
 
 results_map = {}
@@ -1921,8 +1918,36 @@ with ThreadPoolExecutor(max_workers=4) as executor:
 raw_plans = results_map.get("plan_thng", []) + results_map.get("plan_servc", []) + results_map.get("plan_frgcpt", [])
 raw_prespec = results_map.get("pre_thng", []) + results_map.get("pre_servc", []) + results_map.get("pre_frgcpt", [])
 raw_bids = results_map.get("bid_thng", []) + results_map.get("bid_servc", []) + results_map.get("bid_frgcpt", [])
-raw_awards = results_map.get("scs_thng", []) + results_map.get("scs_servc", []) + results_map.get("scs_frgcpt", [])
+def fetch_awards_1year(base_url, api_path, category_name):
+    items_all = []
+    cur_end = today
+    while cur_end.date() > award_cutoff_date:
+        cur_start = max(
+            cur_end - datetime.timedelta(days=29),
+            datetime.datetime(award_cutoff_date.year, award_cutoff_date.month, award_cutoff_date.day, 0, 0, tzinfo=KST),
+        )
+        ep = {
+            "inqryBgnDt": cur_start.strftime("%Y%m%d0000"),
+            "inqryEndDt": cur_end.strftime("%Y%m%d2359"),
+        }
+        items_all.extend(fetch_g2b_api(base_url, api_path, category_name, extra_params=ep, max_pages=10))
+        cur_end = cur_start - datetime.timedelta(days=1)
+    return items_all
 
+print("   -> 낙찰결과 최근 1년치(30일 단위 분할) 수집 중...")
+award_tasks = [
+    (scs_base, "getScsbidListSttusThng", "물품"),
+    (scs_base, "getScsbidListSttusServc", "용역"),
+    (scs_base, "getScsbidListSttusFrgcpt", "외자"),
+]
+raw_awards = []
+with ThreadPoolExecutor(max_workers=3) as executor:
+    futs = [executor.submit(fetch_awards_1year, *args) for args in award_tasks]
+    for fut in as_completed(futs):
+        try:
+            raw_awards.extend(fut.result())
+        except Exception as e:
+            print(f"   -> 낙찰결과 1년치 수집 중 오류: {e}")
 print("2. 타겟 사업 분류 중...")
 filtered_plans = [p for p in raw_plans if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", "") or p.get("dminsttNm", ""), exclude_keywords)]
 filtered_prespec = [p for p in raw_prespec if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", ""), exclude_keywords)]
