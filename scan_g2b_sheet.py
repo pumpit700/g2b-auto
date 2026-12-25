@@ -27,6 +27,7 @@ t_start_all = time.time()
 # 한국 시간(KST) 기준 계산
 KST = datetime.timezone(datetime.timedelta(hours=9))
 today = datetime.datetime.now(KST)
+today_date = today.date()
 
 # ==========================================
 # 주말 및 2027년 대한민국 공휴일/대체공휴일 자동 스킵
@@ -91,6 +92,15 @@ def parse_date_safe(val):
         except ValueError:
             return None
     return None
+
+def parse_num_safe(val):
+    s = re.sub(r"[^0-9.]", "", str(val or ""))
+    if not s:
+        return 0.0
+    try:
+        return float(s)
+    except ValueError:
+        return 0.0
 
 def norm_title_key(text):
     t = re.sub(r"\([^)]*\)", "", str(text or ""))
@@ -549,7 +559,6 @@ def _classify_batch(batch_texts):
     except Exception:
         return {}
 
-# RPM(분당 15회) 한도 초과 방지를 위해 순차 호출 + 간격 조절
 def populate_ai_cache_parallel(all_texts):
     uncached = list({t for t in all_texts if t and t not in ai_cache})
     if not uncached:
@@ -563,7 +572,7 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 (PC + 모바일 반응형)
+# 통합 웹 대시보드 (요약 + 낙찰통계 + 유관기관 + D-Day + 금액필터 + 정렬 + 모바일 반응형)
 # ==========================================
 def resolve_direct_bid_link(row):
     for key in ("공고링크", "바로가기링크", "링크"):
@@ -587,7 +596,92 @@ def status_badge_html(val):
     cls = cls_map.get(s, "st-default")
     return f'<span class="st-badge {cls}">{html.escape(s)}</span>'
 
+def dday_badge_html(val):
+    d = parse_date_safe(val)
+    if d is None:
+        return ""
+    diff = (d - today_date).days
+    if diff < 0:
+        return '<span class="dday d-end">마감</span>'
+    if diff == 0:
+        return '<span class="dday d-urgent">D-Day</span>'
+    if diff <= 3:
+        return f'<span class="dday d-soon">D-{diff}</span>'
+    return f'<span class="dday d-normal">D-{diff}</span>'
+
+def build_awards_stats_html(df_awards):
+    if df_awards is None or df_awards.empty:
+        return '<div class="info-card"><h2>낙찰 통계</h2><p>집계할 낙찰결과 데이터가 아직 없습니다.</p></div>'
+
+    df = df_awards.copy()
+    df["_rate"] = df["투찰률(%)"].apply(parse_num_safe) if "투찰률(%)" in df.columns else 0.0
+    df["_cnt"] = df["참가업체수"].apply(parse_num_safe) if "참가업체수" in df.columns else 0.0
+    df["_amt"] = df["낙찰금액"].apply(parse_num_safe) if "낙찰금액" in df.columns else 0.0
+
+    # TOP 10 업체
+    top_rows_html = ""
+    if "1순위낙찰업체" in df.columns:
+        valid_co = df[df["1순위낙찰업체"].astype(str).str.strip() != ""]
+        if not valid_co.empty:
+            grp = valid_co.groupby("1순위낙찰업체").agg(
+                건수=("공고번호", "count"),
+                총낙찰금액=("_amt", "sum"),
+                평균투찰률=("_rate", "mean"),
+            ).sort_values(["건수", "총낙찰금액"], ascending=False).head(10).reset_index()
+            for idx, r in grp.iterrows():
+                rate_str = f"{r['평균투찰률']:.2f}%" if r['평균투찰률'] > 0 else "-"
+                top_rows_html += f'<tr><td class="ctr">{idx+1}</td><td>{html.escape(str(r["1순위낙찰업체"]))}</td><td class="ctr">{int(r["건수"])}건</td><td class="num">{int(r["총낙찰금액"]):,}</td><td class="ctr">{rate_str}</td></tr>'
+
+    # 분야별 통계
+    cat_rows_html = ""
+    if "사업분야" in df.columns:
+        grp_c = df.groupby("사업분야").agg(
+            건수=("공고번호", "count"),
+            평균투찰률=("_rate", lambda s: s[s > 0].mean() if (s > 0).any() else 0),
+            평균참가업체=("_cnt", lambda s: s[s > 0].mean() if (s > 0).any() else 0),
+        ).sort_values("건수", ascending=False).reset_index()
+        for _, r in grp_c.iterrows():
+            rate_str = f"{r['평균투찰률']:.2f}%" if r['평균투찰률'] > 0 else "-"
+            cnt_str = f"{r['평균참가업체']:.1f}개사" if r['평균참가업체'] > 0 else "-"
+            cat_rows_html += f'<tr><td class="ctr">{html.escape(str(r["사업분야"]))}</td><td class="ctr">{int(r["건수"])}건</td><td class="ctr">{rate_str}</td><td class="ctr">{cnt_str}</td></tr>'
+
+    return f'''
+    <div class="stat-grid">
+      <div class="stat-panel">
+        <h3>1순위 낙찰업체 TOP 10 (최근 5일 기준)</h3>
+        <div class="table-wrap" style="max-height:none;">
+          <table>
+            <thead><tr><th>순위</th><th>업체명</th><th>낙찰건수</th><th>총 낙찰금액</th><th>평균 투찰률</th></tr></thead>
+            <tbody>{top_rows_html or '<tr><td colspan="5" class="empty">데이터가 없습니다.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="stat-panel">
+        <h3>사업분야별 평균 투찰률 / 참가업체수</h3>
+        <div class="table-wrap" style="max-height:none;">
+          <table>
+            <thead><tr><th>사업분야</th><th>건수</th><th>평균 투찰률</th><th>평균 참가업체</th></tr></thead>
+            <tbody>{cat_rows_html or '<tr><td colspan="4" class="empty">데이터가 없습니다.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>'''
+
 def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, koica_links=None):
+    def get_row_amount(row):
+        for k in ("추정가격", "배정예산액", "예산금액", "예산/추정가격", "기초/추정금액"):
+            if k in row and str(row[k]).strip() != "":
+                return int(parse_num_safe(row[k]))
+        return 0
+
+    def is_row_new(row):
+        for k in ("공고일시", "규격공개일시", "진행일자", "등록일시", "개찰일시"):
+            if k in row:
+                d = parse_date_safe(row[k])
+                if d == today_date:
+                    return True
+        return False
+
     def fmt_cell(tab_name, row, col, val):
         v = clean_val(val)
         if col == "찜":
@@ -601,19 +695,80 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
                 "발주계획": "st-hold",
             }.get(str(v).strip(), "st-default")
             return f'<span class="st-badge {stage_cls}">{html.escape(str(v))}</span>'
+        if col in ("마감일시", "의견등록마감일", "마감/발주시기"):
+            base = html.escape(str(v))
+            badge = dday_badge_html(v)
+            return f'{base} {badge}' if badge else base
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
+            title_str = str(v)
+            new_badge = '<span class="new-badge">NEW</span>' if is_row_new(row) else ""
             if tab_name in ("1. 발주계획", "2. 사전규격"):
-                return html.escape(str(v))
+                escaped_js = html.escape(title_str, quote=True)
+                return f'{new_badge}{html.escape(title_str)}<button type="button" class="copy-btn" data-copy="{escaped_js}" onclick="copyText(this)">복사</button>'
             url = resolve_direct_bid_link(row)
             if url:
-                return f'<a class="bid-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}<span class="ext-ico" aria-hidden="true">↗</span></a>'
-            return html.escape(str(v))
+                return f'{new_badge}<a class="bid-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(title_str)}<span class="ext-ico" aria-hidden="true">↗</span></a>'
+            return f'{new_badge}{html.escape(title_str)}'
         if "링크" in col and isinstance(v, str) and v.startswith("http"):
             label = "공고" if "g2b.go.kr/link" in v else "규격서"
             return f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">{label}</a>'
         if any(k in col for k in MONEY_KEYS) and isinstance(v, (int, float)):
             return f"{int(v):,}"
         return html.escape(str(v))
+
+    # 요약 대시보드 카드 수치 계산
+    df_bid_tmp = tabs_dict.get("3. 본규격", pd.DataFrame())
+    df_pre_tmp = tabs_dict.get("2. 사전규격", pd.DataFrame())
+    df_track_tmp = tabs_dict.get("4. 관심키워드 사업", pd.DataFrame())
+    df_fav_tmp = tabs_dict.get("5. 찜한공고", pd.DataFrame())
+    df_aw_tmp = tabs_dict.get("6. 낙찰결과", pd.DataFrame())
+
+    today_new_cnt = sum(1 for _, r in df_bid_tmp.iterrows() if is_row_new(r)) + sum(1 for _, r in df_pre_tmp.iterrows() if is_row_new(r))
+    urgent_cnt = 0
+    if not df_bid_tmp.empty and "마감일시" in df_bid_tmp.columns:
+        for v in df_bid_tmp["마감일시"]:
+            d = parse_date_safe(v)
+            if d is not None and 0 <= (d - today_date).days <= 3:
+                urgent_cnt += 1
+    quote_cnt = int((df_fav_tmp["진행상태"].astype(str) == "견적중").sum()) if not df_fav_tmp.empty and "진행상태" in df_fav_tmp.columns else 0
+    check_cnt = int((df_fav_tmp["진행상태"].astype(str) == "확인중").sum()) if not df_fav_tmp.empty and "진행상태" in df_fav_tmp.columns else 0
+    koica_posted_cnt = int(df_koica["나라장터상태"].astype(str).str.contains("게시").sum()) if df_koica is not None and not df_koica.empty and "나라장터상태" in df_koica.columns else 0
+
+    summary_html = f'''
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">오늘 신규 (본규격·사전규격)</div>
+        <div class="kpi-val">{today_new_cnt}<span>건</span></div>
+      </div>
+      <div class="kpi-card urgent">
+        <div class="kpi-label">본규격 마감 임박 (3일 이내)</div>
+        <div class="kpi-val">{urgent_cnt}<span>건</span></div>
+      </div>
+      <div class="kpi-card blue">
+        <div class="kpi-label">찜한공고 견적중 / 확인중</div>
+        <div class="kpi-val">{quote_cnt}<span> / {check_cnt}건</span></div>
+      </div>
+      <div class="kpi-card green">
+        <div class="kpi-label">관심키워드 사업</div>
+        <div class="kpi-val">{len(df_track_tmp)}<span>건</span></div>
+      </div>
+      <div class="kpi-card amber">
+        <div class="kpi-label">KOICA 발주계획 (공고게시됨)</div>
+        <div class="kpi-val">{len(df_koica) if df_koica is not None else 0}<span> ({koica_posted_cnt}건)</span></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">최근 5일 낙찰결과</div>
+        <div class="kpi-val">{len(df_aw_tmp)}<span>건</span></div>
+      </div>
+    </div>
+    <div class="info-card" style="margin-top:0;">
+      <h3 style="margin-top:0;color:#1F4E78;">빠른 안내</h3>
+      <ul style="margin:0;padding-left:20px;color:#475569;">
+        <li>좌측 상단 <strong>☰ 메뉴</strong>에서 나라장터 모니터링 / 코이카 발주계획 / 낙찰 통계 / 유관기관 바로가기를 이동할 수 있습니다.</li>
+        <li>각 표의 <strong>헤더(열 이름)</strong>를 클릭하면 오름차순/내림차순으로 정렬됩니다.</li>
+        <li><strong>금액 필터</strong>로 1억/5억/10억 이상 사업만 빠르게 추려볼 수 있습니다.</li>
+      </ul>
+    </div>'''
 
     tab_buttons = []
     tab_panels = []
@@ -625,7 +780,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         tab_buttons.append(f'<button class="tab-btn {active}" onclick="openTab({idx})">{html.escape(tab_name)} <span class="cnt">{cnt}</span></button>')
 
         headers = [c for c in df.columns if c not in HIDE_COLS]
-        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in headers)
+        th_html = "".join(f'<th class="sortable" onclick="sortTable(this, {ci})">{html.escape(c)}</th>' for ci, c in enumerate(headers))
         rows_html = []
         for _, row in df.iterrows():
             tds = []
@@ -633,7 +788,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
                 cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c in ("찜", "진행상태", "현재단계") or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
                 tds.append(f'<td class="{cls}">{fmt_cell(tab_name, row, c, row[c])}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
-            rows_html.append(f'<tr data-cat="{cat}">{"".join(tds)}</tr>')
+            amt_attr = get_row_amount(row)
+            rows_html.append(f'<tr data-cat="{cat}" data-amt="{amt_attr}">{"".join(tds)}</tr>')
         body_html = "".join(rows_html) if rows_html else f'<tr><td colspan="{max(len(headers),1)}" class="empty">표시할 데이터가 없습니다.</td></tr>'
         tab_panels.append(f'''
         <div class="panel {active}" id="panel-{idx}">
@@ -647,7 +803,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 
     if df_koica is not None and not df_koica.empty:
         k_headers = list(df_koica.columns)
-        k_th = "".join(f"<th>{html.escape(c)}</th>" for c in k_headers)
+        k_th = "".join(f'<th class="sortable" onclick="sortTable(this, {ci})">{html.escape(c)}</th>' for ci, c in enumerate(k_headers))
         k_rows = []
         for r_i, (_, row) in enumerate(df_koica.iterrows()):
             row_lk = koica_links[r_i] if koica_links and r_i < len(koica_links) else {}
@@ -691,6 +847,42 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
           <p><code>koica_plan_scan.py</code>와 <code>.github/workflows/run_koica.yml</code>을 등록하면 매일 아침 09:00(KST)에 자동으로 갱신됩니다.</p>
         </div>'''
 
+    stats_html = build_awards_stats_html(df_aw_tmp)
+
+    links_html = '''
+    <div class="admin-grid">
+      <div class="admin-card">
+        <h3>KOICA 전자조달</h3>
+        <p>연간 발주계획 및 입찰공고 직접 조회</p>
+        <a class="admin-btn primary" href="https://nebid.koica.go.kr/oep/orpl/orderPlanList.do" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+      <div class="admin-card">
+        <h3>KOICA ODA 도서관</h3>
+        <p>수원국별 기수행 사업 예비조사·종료평가 자료</p>
+        <a class="admin-btn primary" href="https://lib.koica.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+      <div class="admin-card">
+        <h3>한국수출입은행 (EDCF)</h3>
+        <p>대외경제협력기금 사업·입찰 정보 조회</p>
+        <a class="admin-btn primary" href="https://www.edcfkorea.go.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+      <div class="admin-card">
+        <h3>NIA (한국지능정보사회진흥원)</h3>
+        <p>국내·해외 디지털 정부 및 ICT 사업 입찰</p>
+        <a class="admin-btn primary" href="https://www.nia.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+      <div class="admin-card">
+        <h3>NIPA (정보통신산업진흥원)</h3>
+        <p>SW·AI·디지털 전환 및 글로벌 진출 사업</p>
+        <a class="admin-btn primary" href="https://www.nipa.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+      <div class="admin-card">
+        <h3>KIAT (한국산업기술진흥원)</h3>
+        <p>산업기술 ODA 및 국제공동기술개발 사업</p>
+        <a class="admin-btn primary" href="https://www.kiat.or.kr/" target="_blank" rel="noopener">바로가기 ↗</a>
+      </div>
+    </div>'''
+
     sheet_btn_top = (
         f'<a class="sheet-btn" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">관리자용 구글 시트 열기</a>'
         if sheet_url else ""
@@ -719,7 +911,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .sidebar .brand {{ font-size: 16px; font-weight: 800; }}
   .close-btn {{ border: none; background: transparent; color: #dbeafe; font-size: 22px; cursor: pointer; padding: 2px 8px; border-radius: 4px; }}
   .close-btn:hover {{ background: rgba(255,255,255,0.12); color: #fff; }}
-  .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 14px 18px; font-size: 14.5px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
+  .nav-btn {{ border: none; background: transparent; color: #dbeafe; text-align: left; padding: 13px 18px; font-size: 14px; font-weight: 600; cursor: pointer; border-left: 4px solid transparent; }}
   .nav-btn:hover {{ background: rgba(255,255,255,0.08); color: #fff; }}
   .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
   .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
@@ -742,13 +934,15 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .tab-btn .cnt {{ font-weight: 400; opacity: 0.85; margin-left: 4px; }}
   .filters {{ margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }}
   input[type="search"], select {{ padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; background: #fff; }}
-  input[type="search"] {{ width: 220px; }}
+  input[type="search"] {{ width: 200px; }}
   .panel {{ display: none; padding: 14px 20px; }}
   .panel.active {{ display: block; }}
   .panel-pad {{ padding: 14px 20px; }}
   .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 140px); -webkit-overflow-scrolling: touch; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
   thead th {{ position: sticky; top: 0; background: #1F4E78; color: #fff; padding: 9px 10px; border: 1px solid #2b5f8f; white-space: nowrap; z-index: 1; }}
+  thead th.sortable {{ cursor: pointer; user-select: none; }}
+  thead th.sortable:hover {{ background: #265d8f; }}
   tbody td {{ padding: 7px 10px; border: 1px solid #e2e8f0; vertical-align: middle; }}
   tbody tr:nth-child(even) {{ background: #f8fafc; }}
   tbody tr.hl-row {{ background: #FFF2CC !important; }}
@@ -760,6 +954,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .bid-link:hover {{ color: #0563C1; text-decoration: underline; }}
   .ext-ico {{ display: inline-block; margin-left: 4px; font-size: 11px; color: #64748b; font-weight: 700; vertical-align: top; }}
   .bid-link:hover .ext-ico {{ color: #0563C1; }}
+  .copy-btn {{ margin-left: 6px; padding: 1px 6px; font-size: 10.5px; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; border-radius: 4px; cursor: pointer; vertical-align: middle; }}
+  .copy-btn:hover {{ background: #e2e8f0; color: #0f172a; }}
+  .new-badge {{ display: inline-block; margin-right: 5px; padding: 1px 5px; font-size: 10px; font-weight: 800; color: #fff; background: #dc2626; border-radius: 4px; vertical-align: middle; }}
+  .dday {{ display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; }}
+  .d-urgent {{ background: #fee2e2; color: #b91c1c; }}
+  .d-soon {{ background: #ffedd5; color: #c2410c; }}
+  .d-normal {{ background: #f1f5f9; color: #475569; }}
+  .d-end {{ background: #e2e8f0; color: #64748b; }}
   .st-badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }}
   .st-quote {{ background: #dbeafe; color: #1d4ed8; }}
   .st-check {{ background: #fef3c7; color: #b45309; }}
@@ -771,8 +973,20 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }}
   .dl-btn:hover {{ background: #044a91; }}
   .empty {{ text-align: center; padding: 36px; color: #64748b; }}
-  .info-card {{ margin: 24px; padding: 24px; background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; line-height: 1.7; }}
+  .info-card {{ margin: 20px; padding: 22px; background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; line-height: 1.7; }}
   .info-card code {{ background: #f1f5f9; padding: 2px 6px; border-radius: 4px; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; padding: 20px; }}
+  .kpi-card {{ background: #fff; border: 1px solid #d9d9d9; border-left: 5px solid #1F4E78; border-radius: 10px; padding: 18px; }}
+  .kpi-card.urgent {{ border-left-color: #dc2626; }}
+  .kpi-card.blue {{ border-left-color: #2563eb; }}
+  .kpi-card.green {{ border-left-color: #16a34a; }}
+  .kpi-card.amber {{ border-left-color: #d97706; }}
+  .kpi-label {{ font-size: 12.5px; color: #64748b; font-weight: 600; margin-bottom: 6px; }}
+  .kpi-val {{ font-size: 26px; font-weight: 800; color: #0f172a; }}
+  .kpi-val span {{ font-size: 14px; font-weight: 600; color: #64748b; margin-left: 2px; }}
+  .stat-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; padding: 20px; }}
+  .stat-panel {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 16px; }}
+  .stat-panel h3 {{ margin: 0 0 12px; font-size: 15px; color: #1F4E78; }}
   .admin-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 20px; }}
   .admin-card {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; }}
   .admin-card h3 {{ margin: 0; font-size: 16px; color: #1F4E78; }}
@@ -797,15 +1011,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     .tabs-scroll {{ flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }}
     .tabs-scroll::-webkit-scrollbar {{ display: none; }}
     .tab-btn {{ padding: 8px 12px; font-size: 12.5px; }}
-    .filters {{ margin-left: 0; width: 100%; flex-wrap: nowrap; }}
-    select {{ width: 115px; flex-shrink: 0; font-size: 13px; padding: 8px 6px; }}
-    input[type="search"] {{ flex: 1; width: auto; min-width: 0; font-size: 13px; padding: 8px 10px; }}
+    .filters {{ margin-left: 0; width: 100%; flex-wrap: wrap; }}
+    select {{ flex: 1; min-width: 105px; font-size: 12.5px; padding: 7px 6px; }}
+    input[type="search"] {{ width: 100%; font-size: 13px; padding: 8px 10px; }}
     .panel, .panel-pad {{ padding: 8px 10px; }}
-    .table-wrap {{ max-height: calc(100vh - 185px); border-radius: 6px; }}
+    .table-wrap {{ max-height: calc(100vh - 205px); border-radius: 6px; }}
     table {{ font-size: 12px; }}
     thead th {{ padding: 8px; font-size: 12px; }}
     tbody td {{ padding: 8px; }}
     .dl-btn {{ padding: 5px 10px; font-size: 11.5px; }}
+    .kpi-grid {{ padding: 12px; grid-template-columns: 1fr 1fr; gap: 10px; }}
+    .kpi-card {{ padding: 14px; }}
+    .kpi-val {{ font-size: 20px; }}
+    .stat-grid {{ padding: 12px; grid-template-columns: 1fr; }}
     .info-card {{ margin: 12px; padding: 16px; }}
     .admin-grid {{ padding: 12px; gap: 12px; grid-template-columns: 1fr; }}
   }}
@@ -818,8 +1036,11 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     <div class="brand">입찰 통합 대시보드</div>
     <button class="close-btn" onclick="toggleMenu(false)" aria-label="메뉴 닫기">×</button>
   </div>
+  <button class="nav-btn" onclick="openView('summary', this)">요약 대시보드</button>
   <button class="nav-btn active" onclick="openView('g2b', this)">나라장터 공고 모니터링</button>
   <button class="nav-btn" onclick="openView('koica', this)">코이카 발주계획</button>
+  <button class="nav-btn" onclick="openView('stats', this)">낙찰 통계</button>
+  <button class="nav-btn" onclick="openView('links', this)">유관기관 바로가기</button>
   <button class="nav-btn admin-nav" onclick="openView('admin', this)">관리자 메뉴</button>
 </nav>
 <div class="main">
@@ -834,6 +1055,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     </div>
   </header>
 
+  <section id="view-summary" class="view">
+    {summary_html}
+  </section>
+
   <section id="view-g2b" class="view active">
     <div class="toolbar">
       <div class="tabs-scroll">{"".join(tab_buttons)}</div>
@@ -846,6 +1071,12 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
           <option value="ODA사업">ODA사업</option>
           <option value="확인필요">확인필요</option>
         </select>
+        <select id="amtFilter" onchange="applyFilter()">
+          <option value="0">전체 금액</option>
+          <option value="100000000">1억 이상</option>
+          <option value="500000000">5억 이상</option>
+          <option value="1000000000">10억 이상</option>
+        </select>
         <input type="search" id="searchBox" placeholder="공고명·기관명 검색..." oninput="applyFilter()">
       </div>
     </div>
@@ -854,6 +1085,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 
   <section id="view-koica" class="view">
     {koica_section_html}
+  </section>
+
+  <section id="view-stats" class="view">
+    {stats_html}
+  </section>
+
+  <section id="view-links" class="view">
+    {links_html}
   </section>
 
   <section id="view-admin" class="view">
@@ -881,7 +1120,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   </section>
 </div>
 <script>
-  const titles = {{ g2b: '나라장터 공고 모니터링', koica: '코이카 발주계획', admin: '관리자 메뉴' }};
+  const titles = {{
+    summary: '요약 대시보드',
+    g2b: '나라장터 공고 모니터링',
+    koica: '코이카 발주계획',
+    stats: '낙찰 통계',
+    links: '유관기관 바로가기',
+    admin: '관리자 메뉴'
+  }};
   function toggleMenu(forceState) {{
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('backdrop');
@@ -905,12 +1151,17 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   function applyFilter() {{
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
+    const minAmt = parseFloat(document.getElementById('amtFilter').value || '0');
     const panel = document.querySelector('#view-g2b .panel.active');
     if (!panel) return;
     panel.querySelectorAll('tbody tr').forEach(tr => {{
       const txt = tr.innerText.toLowerCase();
       const rowCat = tr.getAttribute('data-cat') || '';
-      tr.style.display = ((!q || txt.includes(q)) && (!cat || rowCat === cat)) ? '' : 'none';
+      const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
+      const okQ = !q || txt.includes(q);
+      const okCat = !cat || rowCat === cat;
+      const okAmt = minAmt === 0 || rowAmt >= minAmt;
+      tr.style.display = (okQ && okCat && okAmt) ? '' : 'none';
     }});
   }}
   function filterKoica() {{
@@ -918,6 +1169,34 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     document.querySelectorAll('#koicaTable tbody tr').forEach(tr => {{
       tr.style.display = (!q || tr.innerText.toLowerCase().includes(q)) ? '' : 'none';
     }});
+  }}
+  function copyText(btn) {{
+    const txt = btn.getAttribute('data-copy') || '';
+    if (!txt) return;
+    navigator.clipboard.writeText(txt).then(() => {{
+      const orig = btn.textContent;
+      btn.textContent = '복사됨';
+      setTimeout(() => {{ btn.textContent = orig; }}, 1200);
+    }});
+  }}
+  function sortTable(th, colIdx) {{
+    const table = th.closest('table');
+    const tbody = table.querySelector('tbody');
+    const rows = Array.from(tbody.querySelectorAll('tr'));
+    if (rows.length <= 1) return;
+    const curDir = th.getAttribute('data-sort') === 'asc' ? 'desc' : 'asc';
+    table.querySelectorAll('th').forEach(h => h.removeAttribute('data-sort'));
+    th.setAttribute('data-sort', curDir);
+    rows.sort((a, b) => {{
+      const ta = (a.children[colIdx]?.innerText || '').trim();
+      const tb = (b.children[colIdx]?.innerText || '').trim();
+      const na = parseFloat(ta.replace(/,/g, '').replace(/[^0-9.-]/g, ''));
+      const nb = parseFloat(tb.replace(/,/g, '').replace(/[^0-9.-]/g, ''));
+      const isNum = !isNaN(na) && !isNaN(nb) && /^[0-9,.\s원%]+$/.test(ta) && /^[0-9,.\s원%]+$/.test(tb);
+      if (isNum) return curDir === 'asc' ? na - nb : nb - na;
+      return curDir === 'asc' ? ta.localeCompare(tb, 'ko') : tb.localeCompare(ta, 'ko');
+    }});
+    rows.forEach(r => tbody.appendChild(r));
   }}
 </script>
 </body>
@@ -1012,7 +1291,6 @@ plan_results.sort(key=lambda x: x.get("진행일자", ""), reverse=True)
 
 prespec_results = []
 for p, txt in zip(filtered_prespec, pre_texts):
-    # bizNm(사업명) 우선 사용 -> 발주계획/본규격과 동일한 이름으로 검색 및 중복 제거
     title = p.get("bizNm", "") or p.get("prdctClsfcNoNm", "")
     org = p.get("orderInsttNm", "")
     info = ai_cache.get(txt) or fallback_classify(title, org)
