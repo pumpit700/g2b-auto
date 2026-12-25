@@ -305,7 +305,7 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False, st
         for ri in range(1, data_rows):
             row_vals = values[ri]
             is_fav = bool(fav_idx is not None and is_checked_fav(row_vals[fav_idx]))
-            is_main_bid = bool(stage_idx is not None and "본공고" in str(row_vals[stage_idx]))
+            is_main_bid = bool(stage_idx is not None and str(row_vals[stage_idx]).strip() == "본규격")
             if is_fav:
                 requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols}, "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}}, "fields": "userEnteredFormat.backgroundColor"}})
                 if fav_idx is not None and not use_checkbox:
@@ -560,6 +560,13 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
             return "★" if is_checked_fav(v) else ""
         if col == "진행상태":
             return status_badge_html(v)
+        if col == "현재단계":
+            stage_cls = {
+                "본규격": "st-quote",
+                "사전규격": "st-check",
+                "발주계획": "st-hold",
+            }.get(str(v).strip(), "st-default")
+            return f'<span class="st-badge {stage_cls}">{html.escape(str(v))}</span>'
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             # 발주계획, 사전규격은 하이퍼링크 완전 제거
             if tab_name in ("1. 발주계획", "2. 사전규격"):
@@ -591,7 +598,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         for _, row in df.iterrows():
             tds = []
             for c in headers:
-                cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c == "찜" or c == "진행상태" or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
+                cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c in ("찜", "진행상태", "현재단계") or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
                 tds.append(f'<td class="{cls}">{fmt_cell(tab_name, row, c, row[c])}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
             rows_html.append(f'<tr data-cat="{cat}">{"".join(tds)}</tr>')
@@ -1003,6 +1010,27 @@ bid_results.sort(key=lambda x: x.get("공고일시", ""), reverse=True)
 
 tracking_results = []
 if watch_keywords:
+    # 1. 발주계획
+    for p in raw_plans:
+        title = str(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""))
+        org = str(p.get("orderInsttNm", "") or p.get("dminsttNm", ""))
+        matched_kw = [kw for kw in watch_keywords if kw.upper() in f"{title} {org}".upper()]
+        if matched_kw:
+            raw_amt = str(p.get("sumOrderAmt", "") or p.get("asignBdgtAmt", "")).replace(",", "").strip()
+            tracking_results.append({
+                "매칭키워드": ", ".join(matched_kw),
+                "현재단계": "발주계획",
+                "업무구분": p.get("업무구분", ""),
+                "공고/등록번호": str(p.get("orderPlanNo", "") or p.get("orderPlanUntyNo", "")).strip(),
+                "사업명": title,
+                "발주/수요기관": org,
+                "예산/추정가격": int(float(raw_amt)) if raw_amt.replace(".", "", 1).isdigit() else raw_amt,
+                "등록일시": str(p.get("nticeDt", "") or p.get("rgstDt", "")).strip(),
+                "마감일시": f"{p.get('orderYear', '')}/{p.get('orderMnth', '')}".strip("/"),
+                "바로가기링크": "",
+            })
+
+    # 2. 사전규격
     for p in raw_prespec:
         title = str(p.get("prdctClsfcNoNm", "") or p.get("bizNm", ""))
         org = str(p.get("orderInsttNm", ""))
@@ -1011,7 +1039,7 @@ if watch_keywords:
             raw_amt = str(p.get("asignBdgtAmt", "")).replace(",", "").strip()
             tracking_results.append({
                 "매칭키워드": ", ".join(matched_kw),
-                "현재단계": "사전규격 공개",
+                "현재단계": "사전규격",
                 "업무구분": p.get("업무구분", ""),
                 "공고/등록번호": str(p.get("bfSpecRgstNo", "")).strip(),
                 "사업명": title,
@@ -1021,6 +1049,8 @@ if watch_keywords:
                 "마감일시": str(p.get("opninRgstClseDt", "")).strip(),
                 "바로가기링크": "",
             })
+
+    # 3. 본규격
     for b in raw_bids:
         title = str(b.get("bidNtceNm", ""))
         org = str(b.get("ntceInsttNm", "") or b.get("dminsttNm", ""))
@@ -1029,7 +1059,7 @@ if watch_keywords:
             raw_amt = str(b.get("presmptPrce", "") or b.get("asignBdgtAmt", "")).replace(",", "").strip()
             tracking_results.append({
                 "매칭키워드": ", ".join(matched_kw),
-                "현재단계": "★본공고 개시★",
+                "현재단계": "본규격",
                 "업무구분": b.get("업무구분", ""),
                 "공고/등록번호": f"{b.get('bidNtceNo', '')}-{b.get('bidNtceOrd', '')}",
                 "사업명": title,
@@ -1039,7 +1069,10 @@ if watch_keywords:
                 "마감일시": str(b.get("bidClseDt", "")).strip(),
                 "바로가기링크": str(b.get("bidNtceUrl", "")).strip(),
             })
+
+stage_order = {"본규격": 0, "사전규격": 1, "발주계획": 2}
 tracking_results.sort(key=lambda x: x.get("등록일시", ""), reverse=True)
+tracking_results.sort(key=lambda x: stage_order.get(x.get("현재단계", ""), 9))
 
 bid_no_set = {str(b.get("공고번호", "")).strip() for b in bid_results if b.get("공고번호")}
 plan_prespec_keys = (
