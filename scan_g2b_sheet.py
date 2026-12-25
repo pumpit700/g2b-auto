@@ -63,7 +63,7 @@ start_ym = (today - datetime.timedelta(days=5)).strftime("%Y%m")
 end_ym = (today + datetime.timedelta(days=180)).strftime("%Y%m")
 
 HTTP_SESSION = requests.Session()
-adapter = requests.adapters.HTTPAdapter(pool_connections=12, pool_maxsize=12)
+adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=8)
 HTTP_SESSION.mount("https://", adapter)
 
 STATUS_OPTIONS = ["확인중", "견적중", "영업보호 걸림", "투찰예정", "보류", "포기"]
@@ -92,6 +92,14 @@ def get_or_create_clean_ws(sh, title, rows=200, cols=20):
         return sh.worksheet(title)
     except gspread.WorksheetNotFound:
         return sh.add_worksheet(title=title, rows=rows, cols=cols)
+
+def load_existing_sheet_df(sh, sheet_name):
+    try:
+        ws = sh.worksheet(sheet_name)
+        rows = ws.get_all_records()
+        return pd.DataFrame(rows) if rows else pd.DataFrame()
+    except Exception:
+        return pd.DataFrame()
 
 def cleanup_and_reorder_sheets(sh):
     remove_targets = {"4. 관심사업", "제외키워드"}
@@ -144,7 +152,7 @@ def parse_datetime_safe(val):
 def is_in_new_slot(dt_val, now_kst):
     """
     NEW 배지 4구간 타임슬롯 (KST):
-    - 08:00~12:00: 당일 08:00~12:00 (단, 08:00~09:00 사이는 전날 23:01 이후 야간 건 포함)
+    - 08:00~12:00: 당일 08:00~12:00 (08:00~09:00 사이는 전날 23:01 이후 야간 건 포함)
     - 12:01~18:00: 당일 12:01~18:00
     - 18:01~23:00: 당일 18:01~23:00
     - 23:01~익일 09:00: 전날 23:01 ~ 현재
@@ -165,22 +173,16 @@ def is_in_new_slot(dt_val, now_kst):
     t_2300 = datetime.datetime(d_today.year, d_today.month, d_today.day, 23, 0, 59, tzinfo=KST)
     t_2301 = datetime.datetime(d_today.year, d_today.month, d_today.day, 23, 1, tzinfo=KST)
 
-    # 23:01 ~ 23:59
     if cur_hm >= 23 * 60 + 1:
         return dt >= t_2301
-    # 00:00 ~ 07:59
     if cur_hm < 8 * 60:
         return dt >= t_2301_yest
-    # 08:00 ~ 09:00 (전날 23:01 이후 야간 건 + 당일 오전 건)
     if cur_hm <= 9 * 60:
         return dt >= t_2301_yest
-    # 09:01 ~ 12:00
     if cur_hm <= 12 * 60:
         return t_0800 <= dt <= t_1200
-    # 12:01 ~ 18:00
     if cur_hm <= 18 * 60:
         return t_1201 <= dt <= t_1800
-    # 18:01 ~ 23:00
     return t_1801 <= dt <= t_2300
 
 def parse_num_safe(val):
@@ -556,7 +558,7 @@ def load_and_sync_favorites_gsheet(sh):
     return df_fav, fav_keys, fav_title_keys
 
 # ==========================================
-# 나라장터 API 호출
+# 나라장터 API 호출 (타임아웃 30초 + 3회 재시도)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
@@ -575,26 +577,34 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
         }
         if extra_params:
             params.update(extra_params)
-        try:
-            res = HTTP_SESSION.get(url, params=params, timeout=15)
-            data = res.json()
-            header = data.get("response", {}).get("header", {})
-            if header.get("resultCode") != "00":
-                print(f"   [{category_name}:{api_path}] 응답코드={header.get('resultCode')} / {header.get('resultMsg', '')}")
+
+        success = False
+        items = []
+        for attempt in range(1, 4):
+            try:
+                res = HTTP_SESSION.get(url, params=params, timeout=30)
+                data = res.json()
+                header = data.get("response", {}).get("header", {})
+                if header.get("resultCode") != "00":
+                    print(f"   [{category_name}:{api_path}] 응답코드={header.get('resultCode')} / {header.get('resultMsg', '')}")
+                    return all_items
+                body = data.get("response", {}).get("body", {})
+                items = body.get("items", [])
+                success = True
                 break
-            body = data.get("response", {}).get("body", {})
-            items = body.get("items", [])
-            if not items:
-                break
-            if isinstance(items, dict):
-                items = [items]
-            for item in items:
-                item["업무구분"] = category_name
-            all_items.extend(items)
-            if len(items) < 999:
-                break
-        except Exception as e:
-            print(f"   [{category_name}:{api_path}] {page}p 수집 지연/생략: {e}")
+            except Exception as e:
+                print(f"   [{category_name}:{api_path}] {page}p 시도 {attempt}/3 실패: {e}")
+                if attempt < 3:
+                    time.sleep(2 * attempt)
+
+        if not success or not items:
+            break
+        if isinstance(items, dict):
+            items = [items]
+        for item in items:
+            item["업무구분"] = category_name
+        all_items.extend(items)
+        if len(items) < 999:
             break
     print(f"   [{category_name}:{api_path}] 수집 {len(all_items)}건")
     return all_items
@@ -907,12 +917,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     df_track_tmp = tabs_dict.get("4. 관심키워드 사업", pd.DataFrame())
     df_fav_tmp = tabs_dict.get("5. 찜한공고", pd.DataFrame())
 
-    # 현재 슬롯 NEW 건수
     new_plan_cnt = sum(1 for _, r in df_plan_tmp.iterrows() if is_row_new(r))
     new_pre_cnt = sum(1 for _, r in df_pre_tmp.iterrows() if is_row_new(r))
     new_bid_cnt = sum(1 for _, r in df_bid_tmp.iterrows() if is_row_new(r))
 
-    # 최신 신규 공고 위젯 (발주계획 + 사전규격만, 본규격 제외)
     latest_items = []
     if not df_plan_tmp.empty:
         for _, r in df_plan_tmp.iterrows():
@@ -946,7 +954,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     if not track_today_html:
         track_today_html = '<div class="muted" style="padding:12px 0;">매칭된 관심키워드 사업이 없습니다.</div>'
 
-    # 최근 5일 공고 추이: 발주계획 / 사전규격 / 본규격 분리
     p_cnt, s_cnt, b_cnt = {}, {}, {}
     for df_tmp, col_name, target in (
         (df_plan_tmp, "진행일자", p_cnt),
@@ -1358,7 +1365,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   @media (max-width: 900px) {{
     .home-split, .home-sub-split {{ grid-template-columns: 1fr; }}
   }}
-  /* 모바일 카드형 레이아웃 (가로 스크롤 제거) */
   @media (max-width: 768px) {{
     header {{ padding: 10px 12px; gap: 8px; }}
     header h1 {{ font-size: 15.5px; }}
@@ -1631,7 +1637,7 @@ prev_tracking_map = load_prev_tracking_stages(sh)
 watch_keywords = load_and_style_watch_keywords(sh)
 df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
 
-print("1. 나라장터 API 동시 수집 중 (최대 10페이지)...")
+print("1. 나라장터 API 수집 중 (동시 4개, 타임아웃 30초, 최대 3회 재시도)...")
 plan_base = "https://apis.data.go.kr/1230000/ao/OrderPlanSttusService"
 plan_extra = {"orderBgnYm": start_ym, "orderEndYm": end_ym}
 prespec_base = "https://apis.data.go.kr/1230000/ao/HrcspSsstndrdInfoService"
@@ -1654,7 +1660,7 @@ tasks = {
 }
 
 results_map = {}
-with ThreadPoolExecutor(max_workers=12) as executor:
+with ThreadPoolExecutor(max_workers=4) as executor:
     future_to_key = {executor.submit(fetch_g2b_api, *args): key for key, args in tasks.items()}
     for future in as_completed(future_to_key):
         key = future_to_key[future]
@@ -1904,15 +1910,7 @@ for a in raw_awards:
         "참가업체수": a.get("prtcptCnum", ""),
     })
 
-df_old_awards = pd.DataFrame()
-try:
-    ws_aw = sh.worksheet("6. 낙찰결과")
-    old_rows = ws_aw.get_all_records()
-    if old_rows and "공고번호" in old_rows[0]:
-        df_old_awards = pd.DataFrame(old_rows)
-except Exception:
-    pass
-
+df_old_awards = load_existing_sheet_df(sh, "6. 낙찰결과")
 df_new_awards = pd.DataFrame(new_awards) if new_awards else pd.DataFrame()
 if not df_old_awards.empty and not df_new_awards.empty:
     df_awards = pd.concat([df_old_awards, df_new_awards], ignore_index=True)
@@ -1921,7 +1919,7 @@ elif not df_new_awards.empty:
 else:
     df_awards = df_old_awards
 
-if not df_awards.empty:
+if not df_awards.empty and "공고번호" in df_awards.columns:
     df_awards = df_awards.drop_duplicates(subset=["공고번호"], keep="last")
     if "개찰일시" in df_awards.columns:
         df_awards["_tmp_dt"] = df_awards["개찰일시"].apply(parse_date_safe)
@@ -1947,14 +1945,31 @@ if not df_favorites.empty:
 else:
     df_fav_out = pd.DataFrame(columns=FAV_COLS)
 
+# API 타임아웃 등으로 0건 수집 시 기존 시트 데이터 유지 (덮어쓰기 방지)
 if plan_results:
     write_and_style_sheet(sh, "1. 발주계획", df_plan_out, use_checkbox=True)
+else:
+    print("   -> [안전장치] 1. 발주계획 0건 수집되어 기존 시트 데이터를 유지합니다.")
+    df_plan_out = load_existing_sheet_df(sh, "1. 발주계획")
+
 if prespec_results:
     write_and_style_sheet(sh, "2. 사전규격", df_pre_out, use_checkbox=True)
+else:
+    print("   -> [안전장치] 2. 사전규격 0건 수집되어 기존 시트 데이터를 유지합니다.")
+    df_pre_out = load_existing_sheet_df(sh, "2. 사전규격")
+
 if bid_results:
     write_and_style_sheet(sh, "3. 본규격", df_bid_out, use_checkbox=True)
+else:
+    print("   -> [안전장치] 3. 본규격 0건 수집되어 기존 시트 데이터를 유지합니다.")
+    df_bid_out = load_existing_sheet_df(sh, "3. 본규격")
 
-write_and_style_sheet(sh, "4. 관심키워드 사업", df_track_out, min_rows=30)
+if tracking_results:
+    write_and_style_sheet(sh, "4. 관심키워드 사업", df_track_out, min_rows=30)
+else:
+    print("   -> [안전장치] 4. 관심키워드 사업 0건 수집되어 기존 시트 데이터를 유지합니다.")
+    df_track_out = load_existing_sheet_df(sh, "4. 관심키워드 사업")
+
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30, status_dropdown=True)
 
 if not df_awards.empty:
