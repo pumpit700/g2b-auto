@@ -3,7 +3,6 @@ import re
 import json
 import time
 import html
-import urllib.parse
 import datetime
 import requests
 import pandas as pd
@@ -65,6 +64,8 @@ end_ym = (today + datetime.timedelta(days=180)).strftime("%Y%m")
 HTTP_SESSION = requests.Session()
 adapter = requests.adapters.HTTPAdapter(pool_connections=12, pool_maxsize=12)
 HTTP_SESSION.mount("https://", adapter)
+
+STATUS_OPTIONS = ["확인중", "견적중", "영업보호 걸림", "투찰예정", "보류", "포기"]
 
 def connect_gsheet():
     creds_dict = json.loads(GCP_SA_KEY)
@@ -158,9 +159,9 @@ def load_koica_excel():
         return pd.DataFrame(), []
 
 # ==========================================
-# 구글 시트 서식 + 찜(A열) 체크박스 자동 적용
+# 구글 시트 서식 + 체크박스 + 진행상태 드롭다운
 # ==========================================
-CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트", "수원국", "입찰구분", "계약방법", "발주예정시기", "나라장터상태")
+CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트", "수원국", "입찰구분", "계약방법", "발주예정시기", "나라장터상태", "진행상태")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액", "입찰한도액")
 
 def hex_to_rgb(hex_str):
@@ -182,6 +183,8 @@ RGB_BORDER = hex_to_rgb("D9D9D9")
 def get_col_width_px(col_name):
     if col_name == "찜":
         return 56
+    if col_name == "진행상태":
+        return 125
     if col_name in ("사업분야", "세부분류"):
         return 145
     if any(k in col_name for k in ("품명", "사업명", "공고명", "발주명")):
@@ -202,7 +205,7 @@ def get_col_width_px(col_name):
         return 135
     return 125
 
-def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False):
+def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False, status_dropdown=False):
     ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, min_rows, 50), cols=max(len(df.columns) + 2, 10))
     ws.clear()
 
@@ -279,6 +282,22 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False):
                 }
             })
 
+        if status_dropdown and "진행상태" in headers:
+            st_idx = headers.index("진행상태")
+            requests_body.append({
+                "setDataValidation": {
+                    "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": st_idx, "endColumnIndex": st_idx + 1},
+                    "rule": {
+                        "condition": {
+                            "type": "ONE_OF_LIST",
+                            "values": [{"userEnteredValue": opt} for opt in STATUS_OPTIONS],
+                        },
+                        "strict": False,
+                        "showCustomUi": True,
+                    },
+                }
+            })
+
         for ri, ci, url in link_cells:
             requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 10, "foregroundColor": RGB_LINK, "underline": True, "link": {"uri": url}}}}, "fields": "userEnteredFormat.textFormat"}})
 
@@ -312,6 +331,7 @@ def load_and_sync_favorites_gsheet(sh):
                 key = extract_key_from_row(r)
                 if key:
                     r["고유키"] = key
+                    r.setdefault("진행상태", "")
                     fav_records.append(r)
     except Exception:
         pass
@@ -335,6 +355,7 @@ def load_and_sync_favorites_gsheet(sh):
             existing_keys.add(key)
             fav_records.append({
                 "찜": "★",
+                "진행상태": "확인중",
                 "찜한일시": today.strftime("%Y-%m-%d %H:%M"),
                 "원본시트": sname,
                 "사업분야": str(rd.get("사업분야", "") or ""),
@@ -508,27 +529,46 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 (토글형 좌측 메뉴 + 2줄 운영시간 + 정확한 숨김 링크)
+# 통합 웹 대시보드
 # ==========================================
-def resolve_title_link(tab_name, row, title_text):
-    # 1. 본규격 등 나라장터 공고 상세페이지 직링크가 있으면 최우선 사용 (규격서 다운로드 링크 제외)
+def resolve_direct_bid_link(row):
     for key in ("공고링크", "바로가기링크", "링크"):
         val = str(row.get(key, "") or "").strip()
         if val.startswith("http") and "g2b.go.kr/link" in val:
             return val
-    # 2. 발주계획·사전규격·직링크 없는 항목은 나라장터 통합검색 결과로 연결
-    clean_title = str(title_text).strip()
-    q = urllib.parse.quote_plus(f'site:g2b.go.kr "{clean_title}"')
-    return f"https://www.google.com/search?q={q}"
+    return ""
+
+def status_badge_html(val):
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    cls_map = {
+        "견적중": "st-quote",
+        "확인중": "st-check",
+        "영업보호 걸림": "st-lock",
+        "투찰예정": "st-bid",
+        "보류": "st-hold",
+        "포기": "st-drop",
+    }
+    cls = cls_map.get(s, "st-default")
+    return f'<span class="st-badge {cls}">{html.escape(s)}</span>'
 
 def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, koica_links=None):
     def fmt_cell(tab_name, row, col, val):
         v = clean_val(val)
         if col == "찜":
             return "★" if is_checked_fav(v) else ""
+        if col == "진행상태":
+            return status_badge_html(v)
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
-            url = resolve_title_link(tab_name, row, str(v))
-            return f'<a class="stealth-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}</a>'
+            # 발주계획, 사전규격은 하이퍼링크 완전 제거
+            if tab_name in ("1. 발주계획", "2. 사전규격"):
+                return html.escape(str(v))
+            # 본규격 등 실제 나라장터 상세페이지 직링크가 있을 때만 클릭 가능 표시(↗)
+            url = resolve_direct_bid_link(row)
+            if url:
+                return f'<a class="bid-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}<span class="ext-ico" aria-hidden="true">↗</span></a>'
+            return html.escape(str(v))
         if "링크" in col and isinstance(v, str) and v.startswith("http"):
             label = "공고" if "g2b.go.kr/link" in v else "규격서"
             return f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">{label}</a>'
@@ -551,7 +591,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         for _, row in df.iterrows():
             tds = []
             for c in headers:
-                cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c == "찜" or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
+                cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c == "찜" or c == "진행상태" or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
                 tds.append(f'<td class="{cls}">{fmt_cell(tab_name, row, c, row[c])}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
             rows_html.append(f'<tr data-cat="{cat}">{"".join(tds)}</tr>')
@@ -609,8 +649,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         koica_section_html = '''
         <div class="info-card">
           <h2>코이카 발주계획</h2>
-          <p>아직 업로드된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p>
-          <p>왼쪽 상단 <strong>☰ 메뉴 → 관리자 메뉴 → 코이카 엑셀 업로드</strong>에서 파일을 올려주시면 다음 갱신 때 동일한 표·링크·강조 표시가 여기에 나타납니다.</p>
+          <p>아직 자동 생성된 <code>koica_plan.xlsx</code> 파일이 없습니다.</p>
+          <p><code>koica_plan_scan.py</code>와 <code>.github/workflows/run_koica.yml</code>을 등록하면 매일 아침 09:00(KST)에 자동으로 갱신됩니다.</p>
         </div>'''
 
     sheet_btn_top = (
@@ -621,8 +661,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
         f'<a class="admin-btn primary" href="{html.escape(sheet_url)}" target="_blank" rel="noopener">나라장터 구글 시트 열기</a>'
         if sheet_url else '<span class="muted">구글 시트 URL이 연결되지 않았습니다.</span>'
     )
-    koica_upload_url = f"{GITHUB_REPO_URL}/upload/main"
-    workflow_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_scan.yml"
+    g2b_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_scan.yml"
+    koica_run_url = f"{GITHUB_REPO_URL}/actions/workflows/run_koica.yml"
 
     page = f'''<!DOCTYPE html>
 <html lang="ko">
@@ -675,9 +715,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   tbody tr:hover {{ background: #eef6ff; }}
   .ctr {{ text-align: center; white-space: nowrap; }}
   .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
-  .stealth-link {{ color: inherit; text-decoration: none; cursor: pointer; display: block; }}
-  .stealth-link:visited {{ color: inherit; }}
-  .stealth-link:hover {{ color: #0f172a; text-decoration: none; }}
+  .bid-link {{ color: inherit; text-decoration: none; cursor: pointer; display: inline; }}
+  .bid-link:visited {{ color: inherit; }}
+  .bid-link:hover {{ color: #0563C1; text-decoration: underline; }}
+  .ext-ico {{ display: inline-block; margin-left: 4px; font-size: 11px; color: #64748b; font-weight: 700; vertical-align: top; }}
+  .bid-link:hover .ext-ico {{ color: #0563C1; }}
+  .st-badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }}
+  .st-quote {{ background: #dbeafe; color: #1d4ed8; }}
+  .st-check {{ background: #fef3c7; color: #b45309; }}
+  .st-lock {{ background: #fee2e2; color: #b91c1c; }}
+  .st-bid {{ background: #dcfce7; color: #15803d; }}
+  .st-hold {{ background: #f1f5f9; color: #475569; }}
+  .st-drop {{ background: #e2e8f0; color: #64748b; }}
+  .st-default {{ background: #e0f2fe; color: #0369a1; }}
   .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }}
   .dl-btn:hover {{ background: #044a91; }}
   .empty {{ text-align: center; padding: 36px; color: #64748b; }}
@@ -705,7 +755,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     <button class="close-btn" onclick="toggleMenu(false)" aria-label="메뉴 닫기">×</button>
   </div>
   <button class="nav-btn active" onclick="openView('g2b', this)">나라장터 공고 모니터링</button>
-  <button class="nav-btn" onclick="openView('match', this)">모델매칭</button>
   <button class="nav-btn" onclick="openView('koica', this)">코이카 발주계획</button>
   <button class="nav-btn admin-nav" onclick="openView('admin', this)">관리자 메뉴</button>
 </nav>
@@ -739,14 +788,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     {"".join(tab_panels)}
   </section>
 
-  <section id="view-match" class="view">
-    <div class="info-card">
-      <h2>모델매칭</h2>
-      <p>GitHub Pages는 정적 웹페이지라서 브라우저에서 직접 RFP 파일을 올려 AI 매칭을 실행하는 서버 기능이 없습니다.</p>
-      <p>로컬 PC에서 <code>match_spec.py</code>로 매칭을 돌린 뒤, 생성된 결과 파일(Excel/HTML)을 이 저장소에 연결하거나 별도 무료 웹앱(Streamlit Cloud 등)으로 붙여 사용할 수 있습니다.</p>
-    </div>
-  </section>
-
   <section id="view-koica" class="view">
     {koica_section_html}
   </section>
@@ -754,29 +795,29 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   <section id="view-admin" class="view">
     <div class="info-card" style="margin-bottom:0;">
       <h2 style="margin-top:0;">관리자 메뉴</h2>
-      <p style="margin-bottom:0;">아래 버튼은 <strong>본인 구글 계정 / GitHub 계정</strong>으로 로그인된 상태에서만 수정·실행할 수 있습니다. 다른 사람은 버튼을 눌러도 권한이 없어 아무것도 바꿀 수 없습니다.</p>
+      <p style="margin-bottom:0;">아래 버튼은 <strong>본인 구글 계정 / GitHub 계정</strong>으로 로그인된 상태에서만 수정·실행할 수 있습니다.</p>
     </div>
     <div class="admin-grid">
       <div class="admin-card">
         <h3>1. 나라장터 관리자</h3>
-        <p>구글 시트에서 <strong>찜 체크박스(☑)</strong> 클릭, <strong>관심키워드</strong> 추가·삭제를 직접 수정합니다. 저장하면 다음 갱신 때 웹페이지에 자동 반영됩니다.</p>
+        <p>구글 시트에서 <strong>찜 체크박스(☑)</strong> 클릭, <strong>5. 찜한공고 진행상태 드롭다운</strong>, <strong>관심키워드</strong>를 직접 수정합니다.</p>
         {sheet_admin_btn}
       </div>
       <div class="admin-card">
-        <h3>2. 코이카 발주계획 관리자</h3>
-        <p><code>koica_plan_scan.py</code>로 생성한 엑셀 파일 이름을 <strong><code>koica_plan.xlsx</code></strong>로 바꿔 GitHub 저장소에 덮어쓰기 업로드합니다.</p>
-        <a class="admin-btn green" href="{html.escape(koica_upload_url)}" target="_blank" rel="noopener">koica_plan.xlsx 업로드</a>
+        <h3>2. 나라장터 강제 갱신</h3>
+        <p>30분 주기를 기다리지 않고 열린 GitHub 화면에서 <strong>Run workflow</strong>를 눌러 지금 즉시 갱신합니다.</p>
+        <a class="admin-btn amber" href="{html.escape(g2b_run_url)}" target="_blank" rel="noopener">나라장터 강제 갱신</a>
       </div>
       <div class="admin-card">
-        <h3>3. 30분 전 강제 갱신</h3>
-        <p>30분 자동 주기를 기다리지 않고, 열린 GitHub 화면에서 오른쪽 <strong>Run workflow</strong>를 눌러 지금 즉시 데이터를 새로 갱신합니다.</p>
-        <a class="admin-btn amber" href="{html.escape(workflow_run_url)}" target="_blank" rel="noopener">강제 갱신 실행 화면 열기</a>
+        <h3>3. 코이카 강제 갱신</h3>
+        <p>매일 아침 09:00 자동 실행을 기다리지 않고 지금 즉시 <code>koica_plan.xlsx</code>를 새로 생성합니다.</p>
+        <a class="admin-btn green" href="{html.escape(koica_run_url)}" target="_blank" rel="noopener">코이카 강제 갱신</a>
       </div>
     </div>
   </section>
 </div>
 <script>
-  const titles = {{ g2b: '나라장터 공고 모니터링', match: '모델매칭', koica: '코이카 발주계획', admin: '관리자 메뉴' }};
+  const titles = {{ g2b: '나라장터 공고 모니터링', koica: '코이카 발주계획', admin: '관리자 메뉴' }};
   function toggleMenu(forceState) {{
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('backdrop');
@@ -824,7 +865,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 # ==========================================
 # 실행 시작
 # ==========================================
-print("0. 구글 시트 연결 및 찜(☑)/관심키워드 동기화 중...")
+print("0. 구글 시트 연결 및 찜(☑)/진행상태/관심키워드 동기화 중...")
 sh = connect_gsheet()
 df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
 watch_keywords = load_and_style_watchlist_keywords_gsheet(sh)
@@ -978,7 +1019,7 @@ if watch_keywords:
                 "예산/추정가격": int(float(raw_amt)) if raw_amt.replace(".", "", 1).isdigit() else raw_amt,
                 "등록일시": str(p.get("rgstDt", "")).strip(),
                 "마감일시": str(p.get("opninRgstClseDt", "")).strip(),
-                "바로가기링크": str(p.get("specDocFileUrl1", "")).strip(),
+                "바로가기링크": "",
             })
     for b in raw_bids:
         title = str(b.get("bidNtceNm", ""))
@@ -1077,16 +1118,24 @@ if not df_awards.empty:
 # ==========================================
 # 4. 구글 시트 업데이트 + index.html 동시 생성
 # ==========================================
-print("3. 구글 시트(1~6번 탭) 업데이트 및 체크박스/서식 적용 중...")
+print("3. 구글 시트(1~6번 탭) 업데이트 및 체크박스/드롭다운/서식 적용 중...")
 
 TRACK_COLS = ["매칭키워드", "현재단계", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
-FAV_COLS = ["찜", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
+FAV_COLS = ["찜", "진행상태", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
 
 df_plan_out = pd.DataFrame(plan_results) if plan_results else pd.DataFrame()
 df_pre_out = pd.DataFrame(prespec_results) if prespec_results else pd.DataFrame()
 df_bid_out = pd.DataFrame(bid_results) if bid_results else pd.DataFrame()
 df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFrame(columns=TRACK_COLS)
-df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df_favorites.empty else pd.DataFrame(columns=FAV_COLS)
+
+if not df_favorites.empty:
+    df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore")
+    for c in FAV_COLS:
+        if c not in df_fav_out.columns:
+            df_fav_out[c] = ""
+    df_fav_out = df_fav_out[FAV_COLS]
+else:
+    df_fav_out = pd.DataFrame(columns=FAV_COLS)
 
 if plan_results:
     write_and_style_sheet(sh, "1. 발주계획", df_plan_out, use_checkbox=True)
@@ -1096,7 +1145,7 @@ if bid_results:
     write_and_style_sheet(sh, "3. 본규격", df_bid_out, use_checkbox=True)
 
 write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
-write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30)
+write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30, status_dropdown=True)
 
 if not df_awards.empty:
     write_and_style_sheet(sh, "6. 낙찰결과", df_awards)
