@@ -2,8 +2,14 @@ name: G2B Auto Scan (Every 30m)
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    # 한국 시간(KST) 평일 오전 8:00 ~ 8:30 (UTC 일~목 23:00, 23:30)
+    - cron: '*/30 23 * * 0-4'
+    # 한국 시간(KST) 평일 오전 9:00 ~ 오후 10:30 (UTC 월~금 00:00 ~ 13:30)
+    - cron: '*/30 0-13 * * 1-5'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   scan:
@@ -27,3 +33,13 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
         run: python scan_g2b_sheet.py
+
+      - name: Publish index.html to GitHub Pages
+        run: |
+          if [ -f index.html ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add index.html
+            git diff --cached --quiet || git commit -m "Update G2B dashboard $(date +'%Y-%m-%d %H:%M')"
+            git push
+          fi
