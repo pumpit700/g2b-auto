@@ -23,21 +23,19 @@ t_start_all = time.time()
 genai.configure(api_key=GEMINI_API_KEY)
 model = genai.GenerativeModel("gemini-2.5-flash")
 
-today = datetime.datetime.now()
+# 한국 시간(KST) 기준 계산
+KST = datetime.timezone(datetime.timedelta(hours=9))
+today = datetime.datetime.now(KST)
 cutoff_date = (today - datetime.timedelta(days=5)).date()
 start_dt = (today - datetime.timedelta(days=5)).strftime("%Y%m%d0000")
 end_dt = today.strftime("%Y%m%d2359")
 start_ym = (today - datetime.timedelta(days=5)).strftime("%Y%m")
 end_ym = (today + datetime.timedelta(days=180)).strftime("%Y%m")
 
-# HTTP 연결 재사용(Keep-Alive) 세션
 HTTP_SESSION = requests.Session()
 adapter = requests.adapters.HTTPAdapter(pool_connections=12, pool_maxsize=12)
 HTTP_SESSION.mount("https://", adapter)
 
-# ==========================================
-# 구글 시트 인증 및 연결
-# ==========================================
 def connect_gsheet():
     creds_dict = json.loads(GCP_SA_KEY)
     scopes = [
@@ -46,8 +44,7 @@ def connect_gsheet():
     ]
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     gc = gspread.authorize(creds)
-    sh = gc.open(SPREADSHEET_NAME)
-    return sh
+    return gc.open(SPREADSHEET_NAME)
 
 def get_or_create_clean_ws(sh, title, rows=200, cols=20):
     try:
@@ -55,9 +52,6 @@ def get_or_create_clean_ws(sh, title, rows=200, cols=20):
     except gspread.WorksheetNotFound:
         return sh.add_worksheet(title=title, rows=rows, cols=cols)
 
-# ==========================================
-# 공통 유틸
-# ==========================================
 def parse_date_safe(val):
     digits = re.sub(r"[^0-9]", "", str(val or ""))
     if len(digits) >= 8:
@@ -97,8 +91,241 @@ def clean_val(v):
     return str(v)
 
 # ==========================================
-# 구글 시트 기반 영구 찜(★) 동기화 & 관심키워드 로드
+# 구글 시트 서식 적용 (깔끔한 일반 범위 + 콤마 + 파란 밑줄 링크 + 최소 행 활성화)
 # ==========================================
+CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
+MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
+
+def hex_to_rgb(hex_str):
+    h = hex_str.lstrip("#")
+    return {
+        "red": int(h[0:2], 16) / 255.0,
+        "green": int(h[2:4], 16) / 255.0,
+        "blue": int(h[4:6], 16) / 255.0,
+    }
+
+RGB_HEADER = hex_to_rgb("1F4E78")
+RGB_WHITE = hex_to_rgb("FFFFFF")
+RGB_HIGHLIGHT = hex_to_rgb("FFF2CC")
+RGB_FAV = hex_to_rgb("FFE699")
+RGB_FAV_TEXT = hex_to_rgb("C00000")
+RGB_LINK = hex_to_rgb("0563C1")
+RGB_BORDER = hex_to_rgb("D9D9D9")
+
+def get_col_width_px(col_name):
+    if col_name == "찜":
+        return 56
+    if col_name in ("사업분야", "세부분류"):
+        return 145
+    if any(k in col_name for k in ("품명", "사업명", "공고명")):
+        return 380
+    if "비고" in col_name:
+        return 340
+    if "추적키워드" in col_name:
+        return 220
+    if any(k in col_name for k in ("기관", "낙찰업체")):
+        return 200
+    if "번호" in col_name:
+        return 160
+    if any(k in col_name for k in ("예산", "추정가격", "금액")):
+        return 140
+    if any(k in col_name for k in ("일자", "일시", "마감", "찜한일시")):
+        return 160
+    if "링크" in col_name:
+        return 135
+    return 125
+
+def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
+    ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, min_rows, 50), cols=max(len(df.columns) + 2, 10))
+    ws.clear()
+
+    headers = list(df.columns)
+    values = [headers]
+    link_cells = []
+
+    for ri, (_, row) in enumerate(df.iterrows(), start=1):
+        r_vals = []
+        for ci, col in enumerate(headers):
+            v = clean_val(row[col])
+            if "링크" in col and isinstance(v, str) and v.startswith("http"):
+                label = "공고 바로가기" if "g2b.go.kr/link" in v else "규격서 다운로드"
+                r_vals.append(f'=HYPERLINK("{v}", "{label}")')
+                link_cells.append((ri, ci))
+            else:
+                r_vals.append(v)
+        values.append(r_vals)
+
+    data_rows = len(values)
+    num_rows = max(data_rows, min_rows)
+    num_cols = len(headers)
+    if num_cols == 0:
+        return
+
+    ws.resize(rows=num_rows, cols=num_cols)
+    ws.update(values=values, range_name="A1", value_input_option="USER_ENTERED")
+
+    sid = ws.id
+    requests_body = [
+        {
+            "updateSheetProperties": {
+                "properties": {"sheetId": sid, "gridProperties": {"frozenRowCount": 1}},
+                "fields": "gridProperties.frozenRowCount",
+            }
+        },
+        {
+            "updateDimensionProperties": {
+                "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
+                "properties": {"pixelSize": 36},
+                "fields": "pixelSize",
+            }
+        },
+    ]
+
+    if num_rows > 1:
+        requests_body.append({
+            "updateDimensionProperties": {
+                "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": num_rows},
+                "properties": {"pixelSize": 30},
+                "fields": "pixelSize",
+            }
+        })
+
+    for ci, col_name in enumerate(headers):
+        requests_body.append({
+            "updateDimensionProperties": {
+                "range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": ci, "endIndex": ci + 1},
+                "properties": {"pixelSize": get_col_width_px(col_name)},
+                "fields": "pixelSize",
+            }
+        })
+
+    # 헤더 서식
+    requests_body.append({
+        "repeatCell": {
+            "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
+            "cell": {
+                "userEnteredFormat": {
+                    "backgroundColor": RGB_HEADER,
+                    "horizontalAlignment": "CENTER",
+                    "verticalAlignment": "MIDDLE",
+                    "wrapStrategy": "WRAP",
+                    "textFormat": {"bold": True, "fontSize": 10, "foregroundColor": RGB_WHITE},
+                }
+            },
+            "fields": "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat)",
+        }
+    })
+
+    # 본문 기본 서식 (최소 min_rows까지 흰색 배경으로 활성화)
+    if num_rows > 1:
+        requests_body.append({
+            "repeatCell": {
+                "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": 0, "endColumnIndex": num_cols},
+                "cell": {
+                    "userEnteredFormat": {
+                        "backgroundColor": RGB_WHITE,
+                        "verticalAlignment": "MIDDLE",
+                        "wrapStrategy": "WRAP",
+                        "textFormat": {"fontSize": 10, "bold": False},
+                    }
+                },
+                "fields": "userEnteredFormat(backgroundColor,verticalAlignment,wrapStrategy,textFormat)",
+            }
+        })
+
+        for ci, col_name in enumerate(headers):
+            if col_name == "찜" or "링크" in col_name or any(k in col_name for k in CENTER_KEYS):
+                requests_body.append({
+                    "repeatCell": {
+                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
+                        "cell": {"userEnteredFormat": {"horizontalAlignment": "CENTER"}},
+                        "fields": "userEnteredFormat.horizontalAlignment",
+                    }
+                })
+            elif any(k in col_name for k in MONEY_KEYS):
+                requests_body.append({
+                    "repeatCell": {
+                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
+                        "cell": {
+                            "userEnteredFormat": {
+                                "horizontalAlignment": "RIGHT",
+                                "numberFormat": {"type": "NUMBER", "pattern": "#,##0"},
+                            }
+                        },
+                        "fields": "userEnteredFormat(horizontalAlignment,numberFormat)",
+                    }
+                })
+            else:
+                requests_body.append({
+                    "repeatCell": {
+                        "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1},
+                        "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}},
+                        "fields": "userEnteredFormat.horizontalAlignment",
+                    }
+                })
+
+        for ri, ci in link_cells:
+            requests_body.append({
+                "repeatCell": {
+                    "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1},
+                    "cell": {
+                        "userEnteredFormat": {
+                            "textFormat": {"fontSize": 10, "foregroundColor": RGB_LINK, "underline": True}
+                        }
+                    },
+                    "fields": "userEnteredFormat.textFormat",
+                }
+            })
+
+        fav_idx = headers.index("찜") if "찜" in headers else None
+        stage_idx = headers.index("현재단계") if "현재단계" in headers else None
+        for ri in range(1, data_rows):
+            row_vals = values[ri]
+            is_fav = bool(fav_idx is not None and str(row_vals[fav_idx]).strip())
+            is_main_bid = bool(stage_idx is not None and "본공고" in str(row_vals[stage_idx]))
+            if is_fav:
+                requests_body.append({
+                    "repeatCell": {
+                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
+                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}},
+                        "fields": "userEnteredFormat.backgroundColor",
+                    }
+                })
+                if fav_idx is not None:
+                    requests_body.append({
+                        "repeatCell": {
+                            "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1},
+                            "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 11, "foregroundColor": RGB_FAV_TEXT}}},
+                            "fields": "userEnteredFormat.textFormat",
+                        }
+                    })
+            elif is_main_bid:
+                requests_body.append({
+                    "repeatCell": {
+                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
+                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_HIGHLIGHT}},
+                        "fields": "userEnteredFormat.backgroundColor",
+                    }
+                })
+
+    thin_border = {"style": "SOLID", "color": RGB_BORDER}
+    requests_body.append({
+        "updateBorders": {
+            "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": num_rows, "startColumnIndex": 0, "endColumnIndex": num_cols},
+            "top": thin_border,
+            "bottom": thin_border,
+            "left": thin_border,
+            "right": thin_border,
+            "innerHorizontal": thin_border,
+            "innerVertical": thin_border,
+        }
+    })
+
+    try:
+        sh.batch_update({"requests": requests_body})
+    except Exception as e:
+        print(f"   [{sheet_name}] 서식 적용 안내: {e}")
+
 def load_and_sync_favorites_gsheet(sh):
     fav_records = []
     try:
@@ -158,303 +385,36 @@ def load_and_sync_favorites_gsheet(sh):
     print(f"   -> 찜한 공고 동기화 완료 (총 {len(df_fav)}건 / 신규 추가 {newly_added}건)")
     return df_fav, fav_keys, fav_title_keys
 
-def load_watchlist_keywords_gsheet(sh):
+def load_and_style_watchlist_keywords_gsheet(sh):
+    default_rows = [
+        {"추적키워드": "한국국제협력단", "비고": "ODA 사업 추적 예시"},
+        {"추적키워드": "수출입은행", "비고": "EDCF 사업 추적 예시"},
+        {"추적키워드": "전산업무환경", "비고": "관심 사업명 일부 입력 예시 (수정해서 사용)"},
+    ]
+    rows_data = []
     try:
         ws_w = sh.worksheet("관심키워드")
-        vals = ws_w.col_values(1)[1:]
-        kws = [str(v).strip() for v in vals if str(v).strip()]
-        if kws:
-            return kws
+        all_vals = ws_w.get_all_values()
+        if len(all_vals) > 1:
+            for r in all_vals[1:]:
+                kw = str(r[0]).strip() if len(r) > 0 else ""
+                note = str(r[1]).strip() if len(r) > 1 else ""
+                if kw:
+                    rows_data.append({"추적키워드": kw, "비고": note})
     except gspread.WorksheetNotFound:
-        ws_w = sh.add_worksheet(title="관심키워드", rows=50, cols=3)
-        ws_w.update(
-            values=[
-                ["추적키워드", "비고"],
-                ["한국국제협력단", "ODA 사업 추적 예시"],
-                ["수출입은행", "EDCF 사업 추적 예시"],
-                ["전산업무환경", "관심 사업명 일부 입력 예시 (수정해서 사용)"],
-            ],
-            range_name="A1",
-        )
-        return ["한국국제협력단", "수출입은행", "전산업무환경"]
+        rows_data = default_rows
     except Exception:
         pass
-    return []
+
+    if not rows_data:
+        rows_data = default_rows
+
+    df_watch = pd.DataFrame(rows_data, columns=["추적키워드", "비고"])
+    write_and_style_sheet(sh, "관심키워드", df_watch, min_rows=30)
+    return [r["추적키워드"] for r in rows_data if r["추적키워드"]]
 
 # ==========================================
-# 구글 시트 서식 적용 (깔끔한 일반 텍스트 + 파란 밑줄 링크)
-# ==========================================
-CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
-MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
-
-def hex_to_rgb(hex_str):
-    h = hex_str.lstrip("#")
-    return {
-        "red": int(h[0:2], 16) / 255.0,
-        "green": int(h[2:4], 16) / 255.0,
-        "blue": int(h[4:6], 16) / 255.0,
-    }
-
-RGB_HEADER = hex_to_rgb("1F4E78")
-RGB_WHITE = hex_to_rgb("FFFFFF")
-RGB_HIGHLIGHT = hex_to_rgb("FFF2CC")
-RGB_FAV = hex_to_rgb("FFE699")
-RGB_FAV_TEXT = hex_to_rgb("C00000")
-RGB_LINK = hex_to_rgb("0563C1")
-RGB_BORDER = hex_to_rgb("D9D9D9")
-
-def get_col_width_px(col_name):
-    if col_name == "찜":
-        return 56
-    if col_name in ("사업분야", "세부분류"):
-        return 145
-    if any(k in col_name for k in ("품명", "사업명", "공고명")):
-        return 380
-    if "비고" in col_name:
-        return 300
-    if "추적키워드" in col_name:
-        return 200
-    if any(k in col_name for k in ("기관", "낙찰업체")):
-        return 200
-    if "번호" in col_name:
-        return 160
-    if any(k in col_name for k in ("예산", "추정가격", "금액")):
-        return 140
-    if any(k in col_name for k in ("일자", "일시", "마감", "찜한일시")):
-        return 160
-    if "링크" in col_name:
-        return 135
-    return 125
-
-def write_and_style_sheet(sh, sheet_name, df, add_fav_dropdown=False):
-    ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, 50), cols=max(len(df.columns) + 2, 10))
-    ws.clear()
-
-    headers = list(df.columns)
-    values = [headers]
-    link_cells = []
-
-    for ri, (_, row) in enumerate(df.iterrows(), start=1):
-        r_vals = []
-        for ci, col in enumerate(headers):
-            v = clean_val(row[col])
-            if "링크" in col and isinstance(v, str) and v.startswith("http"):
-                label = "공고 바로가기" if "g2b.go.kr/link" in v else "규격서 다운로드"
-                r_vals.append(f'=HYPERLINK("{v}", "{label}")')
-                link_cells.append((ri, ci))
-            else:
-                r_vals.append(v)
-        values.append(r_vals)
-
-    num_rows = len(values)
-    num_cols = len(headers)
-    if num_rows == 0 or num_cols == 0:
-        return
-
-    ws.resize(rows=max(num_rows, 2), cols=num_cols)
-    ws.update(values=values, range_name="A1", value_input_option="USER_ENTERED")
-
-    sid = ws.id
-    requests_body = []
-
-    # 1) 1행 틀 고정
-    requests_body.append({
-        "updateSheetProperties": {
-            "properties": {
-                "sheetId": sid,
-                "gridProperties": {"frozenRowCount": 1},
-            },
-            "fields": "gridProperties.frozenRowCount",
-        }
-    })
-
-    # 2) 행 높이 (헤더 36px, 데이터 30px)
-    requests_body.append({
-        "updateDimensionProperties": {
-            "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 0, "endIndex": 1},
-            "properties": {"pixelSize": 36},
-            "fields": "pixelSize",
-        }
-    })
-    if num_rows > 1:
-        requests_body.append({
-            "updateDimensionProperties": {
-                "range": {"sheetId": sid, "dimension": "ROWS", "startIndex": 1, "endIndex": num_rows},
-                "properties": {"pixelSize": 30},
-                "fields": "pixelSize",
-            }
-        })
-
-    # 3) 열 너비 넉넉하게 자동 설정
-    for ci, col_name in enumerate(headers):
-        requests_body.append({
-            "updateDimensionProperties": {
-                "range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": ci, "endIndex": ci + 1},
-                "properties": {"pixelSize": get_col_width_px(col_name)},
-                "fields": "pixelSize",
-            }
-        })
-
-    # 4) 헤더 서식
-    requests_body.append({
-        "repeatCell": {
-            "range": {
-                "sheetId": sid,
-                "startRowIndex": 0,
-                "endRowIndex": 1,
-                "startColumnIndex": 0,
-                "endColumnIndex": num_cols,
-            },
-            "cell": {
-                "userEnteredFormat": {
-                    "backgroundColor": RGB_HEADER,
-                    "horizontalAlignment": "CENTER",
-                    "verticalAlignment": "MIDDLE",
-                    "wrapStrategy": "WRAP",
-                    "textFormat": {
-                        "bold": True,
-                        "fontSize": 10,
-                        "foregroundColor": RGB_WHITE,
-                    },
-                }
-            },
-            "fields": "userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat)",
-        }
-    })
-
-    # 5) 본문 기본 서식 (링크 열 제외해서 링크 스타일 보호)
-    if num_rows > 1:
-        requests_body.append({
-            "repeatCell": {
-                "range": {
-                    "sheetId": sid,
-                    "startRowIndex": 1,
-                    "endRowIndex": num_rows,
-                    "startColumnIndex": 0,
-                    "endColumnIndex": num_cols,
-                },
-                "cell": {
-                    "userEnteredFormat": {
-                        "backgroundColor": RGB_WHITE,
-                        "verticalAlignment": "MIDDLE",
-                        "wrapStrategy": "WRAP",
-                        "textFormat": {"fontSize": 10, "bold": False},
-                    }
-                },
-                "fields": "userEnteredFormat(backgroundColor,verticalAlignment,wrapStrategy,textFormat)",
-            }
-        })
-
-        for ci, col_name in enumerate(headers):
-            fmt = {}
-            fields = []
-            if col_name == "찜" or "링크" in col_name or any(k in col_name for k in CENTER_KEYS):
-                fmt["horizontalAlignment"] = "CENTER"
-                fields.append("userEnteredFormat.horizontalAlignment")
-            elif any(k in col_name for k in MONEY_KEYS):
-                fmt["horizontalAlignment"] = "RIGHT"
-                fmt["numberFormat"] = {"type": "NUMBER", "pattern": "#,##0"}
-                fields.extend(["userEnteredFormat.horizontalAlignment", "userEnteredFormat.numberFormat"])
-            else:
-                fmt["horizontalAlignment"] = "LEFT"
-                fields.append("userEnteredFormat.horizontalAlignment")
-
-            requests_body.append({
-                "repeatCell": {
-                    "range": {
-                        "sheetId": sid,
-                        "startRowIndex": 1,
-                        "endRowIndex": num_rows,
-                        "startColumnIndex": ci,
-                        "endColumnIndex": ci + 1,
-                    },
-                    "cell": {"userEnteredFormat": fmt},
-                    "fields": ",".join(fields),
-                }
-            })
-
-        # 하이퍼링크 파란색 + 밑줄 강제 복원
-        for ri, ci in link_cells:
-            requests_body.append({
-                "repeatCell": {
-                    "range": {
-                        "sheetId": sid,
-                        "startRowIndex": ri,
-                        "endRowIndex": ri + 1,
-                        "startColumnIndex": ci,
-                        "endColumnIndex": ci + 1,
-                    },
-                    "cell": {
-                        "userEnteredFormat": {
-                            "textFormat": {
-                                "fontSize": 10,
-                                "foregroundColor": RGB_LINK,
-                                "underline": True,
-                            }
-                        }
-                    },
-                    "fields": "userEnteredFormat.textFormat",
-                }
-            })
-
-        fav_idx = headers.index("찜") if "찜" in headers else None
-        stage_idx = headers.index("현재단계") if "현재단계" in headers else None
-        for ri in range(1, num_rows):
-            row_vals = values[ri]
-            is_fav = bool(fav_idx is not None and str(row_vals[fav_idx]).strip())
-            is_main_bid = bool(stage_idx is not None and "본공고" in str(row_vals[stage_idx]))
-            if is_fav:
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
-                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}},
-                        "fields": "userEnteredFormat.backgroundColor",
-                    }
-                })
-                if fav_idx is not None:
-                    requests_body.append({
-                        "repeatCell": {
-                            "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1},
-                            "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 11, "foregroundColor": RGB_FAV_TEXT}}},
-                            "fields": "userEnteredFormat.textFormat",
-                        }
-                    })
-            elif is_main_bid:
-                requests_body.append({
-                    "repeatCell": {
-                        "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
-                        "cell": {"userEnteredFormat": {"backgroundColor": RGB_HIGHLIGHT}},
-                        "fields": "userEnteredFormat.backgroundColor",
-                    }
-                })
-
-    # 6) 전체 얇은 테두리
-    thin_border = {"style": "SOLID", "color": RGB_BORDER}
-    requests_body.append({
-        "updateBorders": {
-            "range": {
-                "sheetId": sid,
-                "startRowIndex": 0,
-                "endRowIndex": num_rows,
-                "startColumnIndex": 0,
-                "endColumnIndex": num_cols,
-            },
-            "top": thin_border,
-            "bottom": thin_border,
-            "left": thin_border,
-            "right": thin_border,
-            "innerHorizontal": thin_border,
-            "innerVertical": thin_border,
-        }
-    })
-
-    try:
-        sh.batch_update({"requests": requests_body})
-    except Exception as e:
-        print(f"   [{sheet_name}] 서식 적용 안내: {e}")
-
-# ==========================================
-# 나라장터 API 호출 (최대 4페이지 수집으로 5일치 누락 방지)
+# 나라장터 API 호출 (최대 4페이지 수집)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
@@ -575,7 +535,7 @@ def populate_ai_cache_parallel(all_texts):
 print("0. 구글 시트 연결 및 찜(★)/관심키워드 동기화 중...")
 sh = connect_gsheet()
 df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
-watch_keywords = load_watchlist_keywords_gsheet(sh)
+watch_keywords = load_and_style_watchlist_keywords_gsheet(sh)
 
 t1 = time.time()
 print("1. 나라장터 API 동시 수집 중 (다중 페이지)...")
@@ -708,7 +668,6 @@ for b, txt in zip(filtered_bids, bid_texts):
         })
 bid_results.sort(key=lambda x: x.get("공고일시", ""), reverse=True)
 
-# 관심사업 추적
 tracking_results = []
 if watch_keywords:
     for p in raw_prespec:
@@ -749,7 +708,6 @@ if watch_keywords:
             })
 tracking_results.sort(key=lambda x: x.get("등록일시", ""), reverse=True)
 
-# 3. 낙찰결과 (최근 5일치 + 기존 시트 누적)
 bid_no_set = {str(b.get("공고번호", "")).strip() for b in bid_results if b.get("공고번호")}
 plan_prespec_keys = (
     {norm_title_key(x.get("사업명", "")) for x in plan_results}
@@ -825,28 +783,37 @@ if not df_awards.empty:
         df_awards = df_awards.drop(columns=["_tmp_dt"]).sort_values(by="개찰일시", ascending=False)
 
 # ==========================================
-# 4. 구글 시트 전체 탭 기록 및 서식 일괄 적용
+# 4. 구글 시트 업데이트 (0건 보호 + 최소 30행 흰색 활성화)
 # ==========================================
 print("3. 구글 시트(1~6번 탭) 업데이트 및 서식 적용 중...")
 
+TRACK_COLS = ["매칭키워드", "현재단계", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
 FAV_COLS = ["찜", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
 
-df_plan = pd.DataFrame(plan_results if plan_results else [{"사업분야": "수집된 발주계획 없음"}])
-df_pre = pd.DataFrame(prespec_results if prespec_results else [{"사업분야": "수집된 사전규격 없음"}])
-df_bid = pd.DataFrame(bid_results if bid_results else [{"사업분야": "수집된 본규격(본공고) 없음"}])
-df_track = pd.DataFrame(tracking_results if tracking_results else [{"매칭키워드": "최근 5일 내 매칭된 관심사업 없음"}])
-df_fav_out = (
-    df_favorites.drop(columns=["고유키"], errors="ignore")
-    if not df_favorites.empty
-    else pd.DataFrame(columns=FAV_COLS)
-)
-df_aw_out = df_awards if not df_awards.empty else pd.DataFrame([{"공고번호": "최근 5일 내 타겟 낙찰결과 없음"}])
+if plan_results:
+    write_and_style_sheet(sh, "1. 발주계획", pd.DataFrame(plan_results))
+else:
+    print("   -> [보호] 1. 발주계획 수집 0건이므로 기존 데이터 유지")
 
-write_and_style_sheet(sh, "1. 발주계획", df_plan, add_fav_dropdown=False)
-write_and_style_sheet(sh, "2. 사전규격", df_pre, add_fav_dropdown=False)
-write_and_style_sheet(sh, "3. 본규격", df_bid, add_fav_dropdown=False)
-write_and_style_sheet(sh, "4. 관심사업", df_track, add_fav_dropdown=False)
-write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, add_fav_dropdown=False)
-write_and_style_sheet(sh, "6. 낙찰결과", df_aw_out, add_fav_dropdown=False)
+if prespec_results:
+    write_and_style_sheet(sh, "2. 사전규격", pd.DataFrame(prespec_results))
+else:
+    print("   -> [보호] 2. 사전규격 수집 0건이므로 기존 데이터 유지")
+
+if bid_results:
+    write_and_style_sheet(sh, "3. 본규격", pd.DataFrame(bid_results))
+else:
+    print("   -> [보호] 3. 본규격 수집 0건이므로 기존 데이터 유지")
+
+df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFrame(columns=TRACK_COLS)
+write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
+
+df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df_favorites.empty else pd.DataFrame(columns=FAV_COLS)
+write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30)
+
+if not df_awards.empty:
+    write_and_style_sheet(sh, "6. 낙찰결과", df_awards)
+else:
+    print("   -> [보호] 6. 낙찰결과 0건이므로 기존 데이터 유지")
 
 print(f"\n전체 완료! 총 소요시간: {time.time() - t_start_all:.1f}초")
