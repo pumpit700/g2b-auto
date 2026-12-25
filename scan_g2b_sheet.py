@@ -442,11 +442,11 @@ def load_and_style_watchlist_keywords_gsheet(sh):
     return [r["추적키워드"] for r in rows_data if r["추적키워드"]]
 
 # ==========================================
-# 나라장터 API 호출
+# 나라장터 API 호출 (누락 방지: 최대 10페이지)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
 
-def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_pages=3):
+def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_pages=10):
     url = f"{base_url}/{api_path}"
     all_items = []
     for page in range(1, max_pages + 1):
@@ -462,10 +462,11 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
         if extra_params:
             params.update(extra_params)
         try:
-            res = HTTP_SESSION.get(url, params=params, timeout=12)
+            res = HTTP_SESSION.get(url, params=params, timeout=15)
             data = res.json()
             header = data.get("response", {}).get("header", {})
             if header.get("resultCode") != "00":
+                print(f"   [{category_name}:{api_path}] 응답코드={header.get('resultCode')} / {header.get('resultMsg', '')}")
                 break
             body = data.get("response", {}).get("body", {})
             items = body.get("items", [])
@@ -479,8 +480,9 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
             if len(items) < 999:
                 break
         except Exception as e:
-            print(f"   [{category_name}] {page}p 수집 지연/생략: {e}")
+            print(f"   [{category_name}:{api_path}] {page}p 수집 지연/생략: {e}")
             break
+    print(f"   [{category_name}:{api_path}] 수집 {len(all_items)}건")
     return all_items
 
 keywords = (
@@ -600,10 +602,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
             }.get(str(v).strip(), "st-default")
             return f'<span class="st-badge {stage_cls}">{html.escape(str(v))}</span>'
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
-            # 발주계획, 사전규격은 하이퍼링크 완전 제거
             if tab_name in ("1. 발주계획", "2. 사전규격"):
                 return html.escape(str(v))
-            # 본규격 등 실제 나라장터 상세페이지 직링크가 있을 때만 클릭 가능 표시(↗)
             url = resolve_direct_bid_link(row)
             if url:
                 return f'<a class="bid-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}<span class="ext-ico" aria-hidden="true">↗</span></a>'
@@ -645,7 +645,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
           </div>
         </div>''')
 
-    # KOICA 발주계획 표 생성
     if df_koica is not None and not df_koica.empty:
         k_headers = list(df_koica.columns)
         k_th = "".join(f"<th>{html.escape(c)}</th>" for c in k_headers)
@@ -787,9 +786,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .admin-btn.amber:hover {{ background: #92400e; }}
   .muted {{ color: #64748b; font-size: 13px; }}
 
-  /* ==========================================
-     모바일 반응형 최적화 (768px 이하 화면)
-     ========================================== */
+  /* 모바일 반응형 최적화 (768px 이하) */
   @media (max-width: 768px) {{
     header {{ padding: 10px 12px; gap: 8px; }}
     header h1 {{ font-size: 16px; }}
@@ -938,7 +935,7 @@ df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
 watch_keywords = load_and_style_watchlist_keywords_gsheet(sh)
 
 t1 = time.time()
-print("1. 나라장터 API 동시 수집 중 (다중 페이지)...")
+print("1. 나라장터 API 동시 수집 중 (최대 10페이지)...")
 plan_base = "https://apis.data.go.kr/1230000/ao/OrderPlanSttusService"
 plan_extra = {"orderBgnYm": start_ym, "orderEndYm": end_ym}
 prespec_base = "https://apis.data.go.kr/1230000/ao/HrcspSsstndrdInfoService"
@@ -946,18 +943,18 @@ bid_base = "https://apis.data.go.kr/1230000/ad/BidPublicInfoService02"
 scs_base = "https://apis.data.go.kr/1230000/as/ScsbidInfoService"
 
 tasks = {
-    "plan_thng": (plan_base, "getOrderPlanSttusListThng", "물품", plan_extra, 3),
-    "plan_servc": (plan_base, "getOrderPlanSttusListServc", "용역", plan_extra, 3),
-    "plan_frgcpt": (plan_base, "getOrderPlanSttusListFrgcpt", "외자", plan_extra, 2),
-    "pre_thng": (prespec_base, "getPublicPrcureThngInfoThng", "물품", None, 3),
-    "pre_servc": (prespec_base, "getPublicPrcureThngInfoServc", "용역", None, 3),
-    "pre_frgcpt": (prespec_base, "getPublicPrcureThngInfoFrgcpt", "외자", None, 2),
-    "bid_thng": (bid_base, "getBidPblancListInfoThng02", "물품", None, 3),
-    "bid_servc": (bid_base, "getBidPblancListInfoServc02", "용역", None, 3),
-    "bid_frgcpt": (bid_base, "getBidPblancListInfoFrgcpt02", "외자", None, 2),
-    "scs_thng": (scs_base, "getScsbidListSttusThng", "물품", None, 4),
-    "scs_servc": (scs_base, "getScsbidListSttusServc", "용역", None, 4),
-    "scs_frgcpt": (scs_base, "getScsbidListSttusFrgcpt", "외자", None, 2),
+    "plan_thng": (plan_base, "getOrderPlanSttusListThng", "물품", plan_extra, 10),
+    "plan_servc": (plan_base, "getOrderPlanSttusListServc", "용역", plan_extra, 10),
+    "plan_frgcpt": (plan_base, "getOrderPlanSttusListFrgcpt", "외자", plan_extra, 10),
+    "pre_thng": (prespec_base, "getPublicPrcureThngInfoThng", "물품", None, 10),
+    "pre_servc": (prespec_base, "getPublicPrcureThngInfoServc", "용역", None, 10),
+    "pre_frgcpt": (prespec_base, "getPublicPrcureThngInfoFrgcpt", "외자", None, 10),
+    "bid_thng": (bid_base, "getBidPblancListInfoThng02", "물품", None, 10),
+    "bid_servc": (bid_base, "getBidPblancListInfoServc02", "용역", None, 10),
+    "bid_frgcpt": (bid_base, "getBidPblancListInfoFrgcpt02", "외자", None, 10),
+    "scs_thng": (scs_base, "getScsbidListSttusThng", "물품", None, 10),
+    "scs_servc": (scs_base, "getScsbidListSttusServc", "용역", None, 10),
+    "scs_frgcpt": (scs_base, "getScsbidListSttusFrgcpt", "외자", None, 10),
 }
 
 results_map = {}
@@ -976,14 +973,14 @@ raw_bids = results_map.get("bid_thng", []) + results_map.get("bid_servc", []) + 
 raw_awards = results_map.get("scs_thng", []) + results_map.get("scs_servc", []) + results_map.get("scs_frgcpt", [])
 print(f"   [완료] {time.time() - t1:.1f}초 (발주계획 {len(raw_plans)} / 사전규격 {len(raw_prespec)} / 본공고 {len(raw_bids)} / 낙찰결과 {len(raw_awards)}건)")
 
-# 2. AI 분류
+# 2. AI 분류 (사전규격도 bizNm 우선 사용)
 print("2. 타겟 사업 분류 중...")
 filtered_plans = [p for p in raw_plans if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", "") or p.get("dminsttNm", ""))]
-filtered_prespec = [p for p in raw_prespec if match_keywords(p.get("prdctClsfcNoNm", "") or p.get("bizNm", ""), p.get("orderInsttNm", ""))]
+filtered_prespec = [p for p in raw_prespec if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", ""))]
 filtered_bids = [b for b in raw_bids if match_keywords(b.get("bidNtceNm", ""), b.get("ntceInsttNm", "") or b.get("dminsttNm", ""))]
 
 plan_texts = [f"{p.get('bizNm', '') or p.get('prdctClsfcNoNm', '')} (기관: {p.get('orderInsttNm', '') or p.get('dminsttNm', '')})" for p in filtered_plans]
-pre_texts = [f"{p.get('prdctClsfcNoNm', '') or p.get('bizNm', '')} (기관: {p.get('orderInsttNm', '')})" for p in filtered_prespec]
+pre_texts = [f"{p.get('bizNm', '') or p.get('prdctClsfcNoNm', '')} (기관: {p.get('orderInsttNm', '')})" for p in filtered_prespec]
 bid_texts = [f"{b.get('bidNtceNm', '')} (기관: {b.get('ntceInsttNm', '') or b.get('dminsttNm', '')})" for b in filtered_bids]
 
 populate_ai_cache_parallel(plan_texts + pre_texts + bid_texts)
@@ -1015,7 +1012,8 @@ plan_results.sort(key=lambda x: x.get("진행일자", ""), reverse=True)
 
 prespec_results = []
 for p, txt in zip(filtered_prespec, pre_texts):
-    title = p.get("prdctClsfcNoNm", "") or p.get("bizNm", "")
+    # bizNm(사업명) 우선 사용 -> 발주계획/본규격과 동일한 이름으로 검색 및 중복 제거
+    title = p.get("bizNm", "") or p.get("prdctClsfcNoNm", "")
     org = p.get("orderInsttNm", "")
     info = ai_cache.get(txt) or fallback_classify(title, org)
     if info.get("사업분야") != "제외":
@@ -1090,9 +1088,9 @@ if watch_keywords:
                 "바로가기링크": "",
             })
 
-    # 2. 사전규격
+    # 2. 사전규격 (bizNm 우선)
     for p in raw_prespec:
-        title = str(p.get("prdctClsfcNoNm", "") or p.get("bizNm", ""))
+        title = str(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""))
         org = str(p.get("orderInsttNm", ""))
         matched_kw = [kw for kw in watch_keywords if kw.upper() in f"{title} {org}".upper()]
         if matched_kw:
@@ -1257,7 +1255,7 @@ if prespec_results:
 if bid_results:
     write_and_style_sheet(sh, "3. 본규격", df_bid_out, use_checkbox=True)
 
-write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
+write_and_style_sheet(sh, "4. 관심키워드 사업", df_track_out, min_rows=30)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30, status_dropdown=True)
 
 if not df_awards.empty:
@@ -1271,7 +1269,7 @@ if plan_results or prespec_results or bid_results:
             "1. 발주계획": df_plan_out,
             "2. 사전규격": df_pre_out,
             "3. 본규격": df_bid_out,
-            "4. 관심사업": df_track_out,
+            "4. 관심키워드 사업": df_track_out,
             "5. 찜한공고": df_fav_out,
             "6. 낙찰결과": df_awards if not df_awards.empty else pd.DataFrame(),
         },
