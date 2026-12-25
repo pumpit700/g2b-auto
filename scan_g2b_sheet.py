@@ -783,7 +783,7 @@ def build_org_history_map(df_awards):
     if df_awards is None or df_awards.empty or "수요기관" not in df_awards.columns:
         return org_map
     df = df_awards.copy()
-df["_rate"] = df["투찰률(%)"].apply(parse_num_safe) if "투찰률(%)" in df.columns else 0.0
+    df["_rate"] = df["투찰률(%)"].apply(parse_num_safe) if "투찰률(%)" in df.columns else 0.0
     df["_amt"] = df["낙찰금액"].apply(parse_num_safe) if "낙찰금액" in df.columns else 0.0
     if "개찰일시" in df.columns:
         df["_dt"] = df["개찰일시"].apply(parse_date_safe)
