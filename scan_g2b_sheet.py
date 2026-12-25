@@ -113,10 +113,14 @@ def is_favorited(row_key, title, fav_keys, fav_title_keys):
     t_key = norm_title_key(title)
     return bool(t_key and t_key in fav_title_keys)
 
+def is_checked_fav(val):
+    s = str(val if val is not None else "").strip().upper()
+    return s in ("TRUE", "★", "1", "Y", "YES", "ㅇ")
+
 def clean_val(v):
     if pd.isna(v):
         return ""
-    if isinstance(v, (int, float)):
+    if isinstance(v, (bool, int, float)):
         return v
     return str(v)
 
@@ -154,7 +158,7 @@ def load_koica_excel():
         return pd.DataFrame(), []
 
 # ==========================================
-# 구글 시트 서식 적용
+# 구글 시트 서식 + 찜(A열) 체크박스 자동 적용
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트", "수원국", "입찰구분", "계약방법", "발주예정시기", "나라장터상태")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액", "입찰한도액")
@@ -198,7 +202,7 @@ def get_col_width_px(col_name):
         return 135
     return 125
 
-def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
+def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False):
     ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, min_rows, 50), cols=max(len(df.columns) + 2, 10))
     ws.clear()
 
@@ -210,7 +214,9 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
         r_vals = []
         for ci, col in enumerate(headers):
             v = clean_val(row[col])
-            if "링크" in col and isinstance(v, str) and v.startswith("http"):
+            if col == "찜" and use_checkbox:
+                r_vals.append(is_checked_fav(v))
+            elif "링크" in col and isinstance(v, str) and v.startswith("http"):
                 label = "공고 바로가기" if "g2b.go.kr/link" in v else "규격서 다운로드"
                 r_vals.append(label)
                 link_cells.append((ri, ci, v))
@@ -264,18 +270,26 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
             else:
                 requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": num_rows, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"horizontalAlignment": "LEFT"}}, "fields": "userEnteredFormat.horizontalAlignment"}})
 
+        fav_idx = headers.index("찜") if "찜" in headers else None
+        if use_checkbox and fav_idx is not None and data_rows > 1:
+            requests_body.append({
+                "setDataValidation": {
+                    "range": {"sheetId": sid, "startRowIndex": 1, "endRowIndex": data_rows, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1},
+                    "rule": {"condition": {"type": "BOOLEAN"}, "strict": True, "showCustomUi": True},
+                }
+            })
+
         for ri, ci, url in link_cells:
             requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1}, "cell": {"userEnteredFormat": {"textFormat": {"fontSize": 10, "foregroundColor": RGB_LINK, "underline": True, "link": {"uri": url}}}}, "fields": "userEnteredFormat.textFormat"}})
 
-        fav_idx = headers.index("찜") if "찜" in headers else None
         stage_idx = headers.index("현재단계") if "현재단계" in headers else None
         for ri in range(1, data_rows):
             row_vals = values[ri]
-            is_fav = bool(fav_idx is not None and str(row_vals[fav_idx]).strip())
+            is_fav = bool(fav_idx is not None and is_checked_fav(row_vals[fav_idx]))
             is_main_bid = bool(stage_idx is not None and "본공고" in str(row_vals[stage_idx]))
             if is_fav:
                 requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols}, "cell": {"userEnteredFormat": {"backgroundColor": RGB_FAV}}, "fields": "userEnteredFormat.backgroundColor"}})
-                if fav_idx is not None:
+                if fav_idx is not None and not use_checkbox:
                     requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": fav_idx, "endColumnIndex": fav_idx + 1}, "cell": {"userEnteredFormat": {"textFormat": {"bold": True, "fontSize": 11, "foregroundColor": RGB_FAV_TEXT}}}, "fields": "userEnteredFormat.textFormat"}})
             elif is_main_bid:
                 requests_body.append({"repeatCell": {"range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": 0, "endColumnIndex": num_cols}, "cell": {"userEnteredFormat": {"backgroundColor": RGB_HIGHLIGHT}}, "fields": "userEnteredFormat.backgroundColor"}})
@@ -313,8 +327,7 @@ def load_and_sync_favorites_gsheet(sh):
             continue
 
         for rd in rows:
-            mark = str(rd.get("찜", "") or "").strip()
-            if not mark or mark.lower() == "nan":
+            if not is_checked_fav(rd.get("찜", "")):
                 continue
             key = extract_key_from_row(rd)
             if not key or key in existing_keys:
@@ -332,7 +345,7 @@ def load_and_sync_favorites_gsheet(sh):
                 "예산/추정가격": rd.get("추정가격") or rd.get("배정예산액") or rd.get("예산금액") or "",
                 "등록일시": str(rd.get("공고일시") or rd.get("규격공개일시") or rd.get("진행일자") or "").strip(),
                 "마감/발주시기": str(rd.get("마감일시") or rd.get("의견등록마감일") or rd.get("발주시기") or "").strip(),
-                "링크": str(rd.get("공고링크") or rd.get("규격서링크1") or "").strip(),
+                "링크": str(rd.get("공고링크") or "").strip(),
                 "고유키": key,
             })
             newly_added += 1
@@ -495,19 +508,24 @@ def populate_ai_cache_parallel(all_texts):
             time.sleep(4.5)
 
 # ==========================================
-# 통합 웹 대시보드 (토글형 좌측 메뉴 + 운영시간 표기 + 숨김 링크 + 중복 공고링크 열 숨김)
+# 통합 웹 대시보드 (토글형 좌측 메뉴 + 2줄 운영시간 + 정확한 숨김 링크)
 # ==========================================
 def resolve_title_link(tab_name, row, title_text):
-    for key in ("공고링크", "바로가기링크", "링크", "규격서링크1"):
+    # 1. 본규격 등 나라장터 공고 상세페이지 직링크가 있으면 최우선 사용 (규격서 다운로드 링크 제외)
+    for key in ("공고링크", "바로가기링크", "링크"):
         val = str(row.get(key, "") or "").strip()
-        if val.startswith("http"):
+        if val.startswith("http") and "g2b.go.kr/link" in val:
             return val
-    q = urllib.parse.quote_plus(str(title_text).strip())
-    return f"https://www.g2b.go.kr:8101/ep/tbid/tbidList.do?bidNm={q}"
+    # 2. 발주계획·사전규격·직링크 없는 항목은 나라장터 통합검색 결과로 연결
+    clean_title = str(title_text).strip()
+    q = urllib.parse.quote_plus(f'site:g2b.go.kr "{clean_title}"')
+    return f"https://www.google.com/search?q={q}"
 
 def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, koica_links=None):
     def fmt_cell(tab_name, row, col, val):
         v = clean_val(val)
+        if col == "찜":
+            return "★" if is_checked_fav(v) else ""
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             url = resolve_title_link(tab_name, row, str(v))
             return f'<a class="stealth-link" href="{html.escape(url)}" target="_blank" rel="noopener">{html.escape(str(v))}</a>'
@@ -628,13 +646,13 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
   .nav-btn.active {{ background: rgba(255,255,255,0.14); color: #fff; border-left-color: #60a5fa; }}
   .nav-btn.admin-nav {{ margin-top: auto; color: #fde68a; border-top: 1px solid rgba(255,255,255,0.12); padding-top: 14px; }}
   .main {{ width: 100%; min-width: 0; display: flex; flex-direction: column; }}
-  header {{ background: #1F4E78; color: #fff; padding: 12px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
+  header {{ background: #1F4E78; color: #fff; padding: 10px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
   .header-left {{ display: flex; align-items: center; gap: 12px; }}
   .menu-toggle {{ border: 1px solid rgba(255,255,255,0.35); background: rgba(255,255,255,0.12); color: #fff; font-size: 18px; line-height: 1; padding: 6px 10px; border-radius: 6px; cursor: pointer; }}
   .menu-toggle:hover {{ background: rgba(255,255,255,0.22); }}
   header h1 {{ margin: 0; font-size: 18px; }}
-  .header-right {{ display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }}
-  header .meta {{ font-size: 12px; opacity: 0.94; }}
+  .header-right {{ display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }}
+  header .meta {{ font-size: 11.5px; opacity: 0.94; text-align: right; line-height: 1.2; }}
   .sheet-btn {{ display: inline-block; padding: 6px 12px; background: #fff; color: #1F4E78 !important; text-decoration: none; border-radius: 6px; font-size: 12.5px; font-weight: 700; }}
   .sheet-btn:hover {{ background: #e2e8f0; }}
   .view {{ display: none; }}
@@ -699,7 +717,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     </div>
     <div class="header-right">
       {sheet_btn_top}
-      <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST) | 운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
+      <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>운영시간: 평일 08:00~22:30 (30분마다 갱신)</div>
     </div>
   </header>
 
@@ -741,7 +759,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
     <div class="admin-grid">
       <div class="admin-card">
         <h3>1. 나라장터 관리자</h3>
-        <p>구글 시트에서 <strong>찜(★)</strong> 체크, <strong>관심키워드</strong> 추가·삭제를 직접 수정합니다. 저장하면 다음 갱신 때 웹페이지에 자동 반영됩니다.</p>
+        <p>구글 시트에서 <strong>찜 체크박스(☑)</strong> 클릭, <strong>관심키워드</strong> 추가·삭제를 직접 수정합니다. 저장하면 다음 갱신 때 웹페이지에 자동 반영됩니다.</p>
         {sheet_admin_btn}
       </div>
       <div class="admin-card">
@@ -806,7 +824,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", df_koica=None, 
 # ==========================================
 # 실행 시작
 # ==========================================
-print("0. 구글 시트 연결 및 찜(★)/관심키워드 동기화 중...")
+print("0. 구글 시트 연결 및 찜(☑)/관심키워드 동기화 중...")
 sh = connect_gsheet()
 df_favorites, fav_keys, fav_title_keys = load_and_sync_favorites_gsheet(sh)
 watch_keywords = load_and_style_watchlist_keywords_gsheet(sh)
@@ -873,7 +891,7 @@ for p, txt in zip(filtered_plans, plan_texts):
         plan_no = p.get("orderPlanNo", "") or p.get("orderPlanUntyNo", "")
         row_key = extract_key_from_row({"발주계획번호": plan_no, "사업명": title})
         plan_results.append({
-            "찜": "★" if is_favorited(row_key, title, fav_keys, fav_title_keys) else "",
+            "찜": is_favorited(row_key, title, fav_keys, fav_title_keys),
             "사업분야": info.get("사업분야", ""),
             "세부분류": info.get("세부분류", ""),
             "업무구분": p.get("업무구분", ""),
@@ -898,7 +916,7 @@ for p, txt in zip(filtered_prespec, pre_texts):
         reg_no = str(p.get("bfSpecRgstNo", "")).strip()
         row_key = extract_key_from_row({"사전규격등록번호": reg_no, "품명/사업명": title})
         prespec_results.append({
-            "찜": "★" if is_favorited(row_key, title, fav_keys, fav_title_keys) else "",
+            "찜": is_favorited(row_key, title, fav_keys, fav_title_keys),
             "사업분야": info.get("사업분야", ""),
             "세부분류": info.get("세부분류", ""),
             "업무구분": p.get("업무구분", ""),
@@ -925,7 +943,7 @@ for b, txt in zip(filtered_bids, bid_texts):
         bid_no = f"{b.get('bidNtceNo', '')}-{b.get('bidNtceOrd', '')}"
         row_key = extract_key_from_row({"공고번호": bid_no, "공고명": title})
         bid_results.append({
-            "찜": "★" if is_favorited(row_key, title, fav_keys, fav_title_keys) else "",
+            "찜": is_favorited(row_key, title, fav_keys, fav_title_keys),
             "사업분야": info.get("사업분야", ""),
             "세부분류": info.get("세부분류", ""),
             "업무구분": b.get("업무구분", ""),
@@ -1059,7 +1077,7 @@ if not df_awards.empty:
 # ==========================================
 # 4. 구글 시트 업데이트 + index.html 동시 생성
 # ==========================================
-print("3. 구글 시트(1~6번 탭) 업데이트 및 서식 적용 중...")
+print("3. 구글 시트(1~6번 탭) 업데이트 및 체크박스/서식 적용 중...")
 
 TRACK_COLS = ["매칭키워드", "현재단계", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
 FAV_COLS = ["찜", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
@@ -1071,11 +1089,11 @@ df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFr
 df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df_favorites.empty else pd.DataFrame(columns=FAV_COLS)
 
 if plan_results:
-    write_and_style_sheet(sh, "1. 발주계획", df_plan_out)
+    write_and_style_sheet(sh, "1. 발주계획", df_plan_out, use_checkbox=True)
 if prespec_results:
-    write_and_style_sheet(sh, "2. 사전규격", df_pre_out)
+    write_and_style_sheet(sh, "2. 사전규격", df_pre_out, use_checkbox=True)
 if bid_results:
-    write_and_style_sheet(sh, "3. 본규격", df_bid_out)
+    write_and_style_sheet(sh, "3. 본규격", df_bid_out, use_checkbox=True)
 
 write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30)
