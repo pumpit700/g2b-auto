@@ -1,0 +1,40 @@
+name: KOICA Daily Plan Scan (09:00 KST)
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # 매일 한국시간(KST) 오전 09:00 (UTC 00:00)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  koica-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install dependencies
+        run: pip install pandas openpyxl xlrd lxml html5lib requests selenium webdriver-manager
+
+      - name: Run KOICA scan
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: python koica_plan_scan.py
+
+      - name: Commit updated koica_plan.xlsx
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add koica_plan.xlsx
+          git diff --staged --quiet || git commit -m "chore: update koica_plan.xlsx (daily 09:00)"
+          git push
