@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import html
 import datetime
 import requests
 import pandas as pd
@@ -20,12 +21,38 @@ SPREADSHEET_NAME = "나라장터_공고_모니터링"
 # ==========================================
 
 t_start_all = time.time()
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel("gemini-2.5-flash")
 
 # 한국 시간(KST) 기준 계산
 KST = datetime.timezone(datetime.timedelta(hours=9))
 today = datetime.datetime.now(KST)
+
+# ==========================================
+# 주말 및 2027년 대한민국 공휴일/대체공휴일 자동 스킵
+# ==========================================
+KR_HOLIDAYS_2027 = {
+    "2027-01-01",  # 신정
+    "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",  # 설날 연휴 및 대체공휴일
+    "2027-03-01",  # 삼일절
+    "2027-05-05",  # 어린이날
+    "2027-05-13",  # 부처님오신날
+    "2027-06-06",  # 현충일
+    "2027-08-15", "2027-08-16",  # 광복절 및 대체공휴일
+    "2027-09-14", "2027-09-15", "2027-09-16",  # 추석 연휴
+    "2027-10-03", "2027-10-04",  # 개천절 및 대체공휴일
+    "2027-10-09", "2027-10-11",  # 한글날 및 대체공휴일
+    "2027-12-25",  # 기독탄신일(크리스마스)
+}
+
+today_str = today.strftime("%Y-%m-%d")
+is_manual_run = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+
+if not is_manual_run and (today.weekday() >= 5 or today_str in KR_HOLIDAYS_2027):
+    print(f"오늘은 주말 또는 공휴일({today_str})이므로 자동 스캔을 건너뜁니다.")
+    raise SystemExit(0)
+
+genai.configure(api_key=GEMINI_API_KEY)
+model = genai.GenerativeModel("gemini-2.5-flash")
+
 cutoff_date = (today - datetime.timedelta(days=5)).date()
 start_dt = (today - datetime.timedelta(days=5)).strftime("%Y%m%d0000")
 end_dt = today.strftime("%Y%m%d2359")
@@ -91,7 +118,7 @@ def clean_val(v):
     return str(v)
 
 # ==========================================
-# 구글 시트 서식 적용 (깔끔한 일반 범위 + 콤마 + 파란 밑줄 링크 + 최소 행 활성화)
+# 구글 시트 서식 적용
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액")
@@ -149,8 +176,8 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
             v = clean_val(row[col])
             if "링크" in col and isinstance(v, str) and v.startswith("http"):
                 label = "공고 바로가기" if "g2b.go.kr/link" in v else "규격서 다운로드"
-                r_vals.append(f'=HYPERLINK("{v}", "{label}")')
-                link_cells.append((ri, ci))
+                r_vals.append(label)
+                link_cells.append((ri, ci, v))
             else:
                 r_vals.append(v)
         values.append(r_vals)
@@ -199,7 +226,6 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
             }
         })
 
-    # 헤더 서식
     requests_body.append({
         "repeatCell": {
             "range": {"sheetId": sid, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": num_cols},
@@ -216,7 +242,6 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
         }
     })
 
-    # 본문 기본 서식 (최소 min_rows까지 흰색 배경으로 활성화)
     if num_rows > 1:
         requests_body.append({
             "repeatCell": {
@@ -264,13 +289,18 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2):
                     }
                 })
 
-        for ri, ci in link_cells:
+        for ri, ci, url in link_cells:
             requests_body.append({
                 "repeatCell": {
                     "range": {"sheetId": sid, "startRowIndex": ri, "endRowIndex": ri + 1, "startColumnIndex": ci, "endColumnIndex": ci + 1},
                     "cell": {
                         "userEnteredFormat": {
-                            "textFormat": {"fontSize": 10, "foregroundColor": RGB_LINK, "underline": True}
+                            "textFormat": {
+                                "fontSize": 10,
+                                "foregroundColor": RGB_LINK,
+                                "underline": True,
+                                "link": {"uri": url},
+                            }
                         }
                     },
                     "fields": "userEnteredFormat.textFormat",
@@ -530,6 +560,127 @@ def populate_ai_cache_parallel(all_texts):
             ai_cache.update(res)
 
 # ==========================================
+# 원클릭 다운로드용 index.html 웹 대시보드 생성
+# ==========================================
+def generate_html_dashboard(tabs_dict, updated_at):
+    def fmt_cell(col, val):
+        v = clean_val(val)
+        if "링크" in col and isinstance(v, str) and v.startswith("http"):
+            label = "공고" if "g2b.go.kr/link" in v else "규격서"
+            return f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">{label}</a>'
+        if any(k in col for k in MONEY_KEYS) and isinstance(v, (int, float)):
+            return f"{int(v):,}"
+        return html.escape(str(v))
+
+    tab_buttons = []
+    tab_panels = []
+    for idx, (tab_name, df) in enumerate(tabs_dict.items()):
+        active = "active" if idx == 0 else ""
+        cnt = len(df)
+        tab_buttons.append(f'<button class="tab-btn {active}" onclick="openTab({idx})">{html.escape(tab_name)} <span class="cnt">{cnt}</span></button>')
+
+        headers = list(df.columns)
+        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in headers)
+        rows_html = []
+        for _, row in df.iterrows():
+            tds = []
+            for c in headers:
+                cls = "num" if any(k in c for k in MONEY_KEYS) else ("ctr" if (c == "찜" or "링크" in c or any(k in c for k in CENTER_KEYS)) else "")
+                tds.append(f'<td class="{cls}">{fmt_cell(c, row[c])}</td>')
+            cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
+            rows_html.append(f'<tr data-cat="{cat}">{"".join(tds)}</tr>')
+        body_html = "".join(rows_html) if rows_html else f'<tr><td colspan="{max(len(headers),1)}" class="empty">표시할 데이터가 없습니다.</td></tr>'
+        tab_panels.append(f'''
+        <div class="panel {active}" id="panel-{idx}">
+          <div class="table-wrap">
+            <table>
+              <thead><tr>{th_html}</tr></thead>
+              <tbody>{body_html}</tbody>
+            </table>
+          </div>
+        </div>''')
+
+    page = f'''<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>나라장터 공고 모니터링</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f4f6f9; color: #1e293b; }}
+  header {{ background: #1F4E78; color: #fff; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }}
+  header h1 {{ margin: 0; font-size: 18px; }}
+  header .meta {{ font-size: 12px; opacity: 0.9; }}
+  .toolbar {{ background: #fff; padding: 12px 20px; border-bottom: 1px solid #d9d9d9; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+  .tab-btn {{ border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; font-weight: 600; }}
+  .tab-btn.active {{ background: #1F4E78; color: #fff; border-color: #1F4E78; }}
+  .tab-btn .cnt {{ font-weight: 400; opacity: 0.85; margin-left: 4px; }}
+  .filters {{ margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }}
+  input[type="search"], select {{ padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }}
+  input[type="search"] {{ width: 220px; }}
+  .panel {{ display: none; padding: 14px 20px; }}
+  .panel.active {{ display: block; }}
+  .table-wrap {{ background: #fff; border: 1px solid #d9d9d9; border-radius: 8px; overflow: auto; max-height: calc(100vh - 150px); }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
+  thead th {{ position: sticky; top: 0; background: #1F4E78; color: #fff; padding: 9px 10px; border: 1px solid #2b5f8f; white-space: nowrap; z-index: 1; }}
+  tbody td {{ padding: 7px 10px; border: 1px solid #e2e8f0; vertical-align: middle; }}
+  tbody tr:nth-child(even) {{ background: #f8fafc; }}
+  tbody tr:hover {{ background: #eef6ff; }}
+  .ctr {{ text-align: center; white-space: nowrap; }}
+  .num {{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }}
+  .dl-btn {{ display: inline-block; padding: 4px 9px; background: #0563C1; color: #fff !important; text-decoration: none; border-radius: 4px; font-size: 11.5px; font-weight: 600; }}
+  .dl-btn:hover {{ background: #044a91; }}
+  .empty {{ text-align: center; padding: 36px; color: #64748b; }}
+</style>
+</head>
+<body>
+<header>
+  <h1>나라장터 공고 모니터링</h1>
+  <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)</div>
+</header>
+<div class="toolbar">
+  {"".join(tab_buttons)}
+  <div class="filters">
+    <select id="catFilter" onchange="applyFilter()">
+      <option value="">전체 분야</option>
+      <option value="ICT·인프라">ICT·인프라</option>
+      <option value="방송·영상·음향">방송·영상·음향</option>
+      <option value="교육·연구장비">교육·연구장비</option>
+      <option value="ODA사업">ODA사업</option>
+      <option value="확인필요">확인필요</option>
+    </select>
+    <input type="search" id="searchBox" placeholder="공고명·기관명 검색..." oninput="applyFilter()">
+  </div>
+</div>
+{"".join(tab_panels)}
+<script>
+  function openTab(idx) {{
+    document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+    document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
+    applyFilter();
+  }}
+  function applyFilter() {{
+    const q = document.getElementById('searchBox').value.trim().toLowerCase();
+    const cat = document.getElementById('catFilter').value;
+    const panel = document.querySelector('.panel.active');
+    if (!panel) return;
+    panel.querySelectorAll('tbody tr').forEach(tr => {{
+      const txt = tr.innerText.toLowerCase();
+      const rowCat = tr.getAttribute('data-cat') || '';
+      const okQ = !q || txt.includes(q);
+      const okC = !cat || rowCat === cat;
+      tr.style.display = (okQ && okC) ? '' : 'none';
+    }});
+  }}
+</script>
+</body>
+</html>'''
+    with open("index.html", "w", encoding="utf-8") as f:
+        f.write(page)
+    print("   -> 원클릭 다운로드용 index.html 생성 완료")
+
+# ==========================================
 # 실행 시작
 # ==========================================
 print("0. 구글 시트 연결 및 찜(★)/관심키워드 동기화 중...")
@@ -783,37 +934,54 @@ if not df_awards.empty:
         df_awards = df_awards.drop(columns=["_tmp_dt"]).sort_values(by="개찰일시", ascending=False)
 
 # ==========================================
-# 4. 구글 시트 업데이트 (0건 보호 + 최소 30행 흰색 활성화)
+# 4. 구글 시트 업데이트 + index.html 동시 생성
 # ==========================================
 print("3. 구글 시트(1~6번 탭) 업데이트 및 서식 적용 중...")
 
 TRACK_COLS = ["매칭키워드", "현재단계", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
 FAV_COLS = ["찜", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
 
+df_plan_out = pd.DataFrame(plan_results) if plan_results else pd.DataFrame()
+df_pre_out = pd.DataFrame(prespec_results) if prespec_results else pd.DataFrame()
+df_bid_out = pd.DataFrame(bid_results) if bid_results else pd.DataFrame()
+df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFrame(columns=TRACK_COLS)
+df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df_favorites.empty else pd.DataFrame(columns=FAV_COLS)
+
 if plan_results:
-    write_and_style_sheet(sh, "1. 발주계획", pd.DataFrame(plan_results))
+    write_and_style_sheet(sh, "1. 발주계획", df_plan_out)
 else:
     print("   -> [보호] 1. 발주계획 수집 0건이므로 기존 데이터 유지")
 
 if prespec_results:
-    write_and_style_sheet(sh, "2. 사전규격", pd.DataFrame(prespec_results))
+    write_and_style_sheet(sh, "2. 사전규격", df_pre_out)
 else:
     print("   -> [보호] 2. 사전규격 수집 0건이므로 기존 데이터 유지")
 
 if bid_results:
-    write_and_style_sheet(sh, "3. 본규격", pd.DataFrame(bid_results))
+    write_and_style_sheet(sh, "3. 본규격", df_bid_out)
 else:
     print("   -> [보호] 3. 본규격 수집 0건이므로 기존 데이터 유지")
 
-df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFrame(columns=TRACK_COLS)
 write_and_style_sheet(sh, "4. 관심사업", df_track_out, min_rows=30)
-
-df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore") if not df_favorites.empty else pd.DataFrame(columns=FAV_COLS)
 write_and_style_sheet(sh, "5. 찜한공고", df_fav_out, min_rows=30)
 
 if not df_awards.empty:
     write_and_style_sheet(sh, "6. 낙찰결과", df_awards)
 else:
     print("   -> [보호] 6. 낙찰결과 0건이므로 기존 데이터 유지")
+
+# 원클릭 다운로드용 웹 대시보드 생성 (API 0건일 때 덮어쓰지 않음)
+if plan_results or prespec_results or bid_results:
+    generate_html_dashboard(
+        {
+            "1. 발주계획": df_plan_out,
+            "2. 사전규격": df_pre_out,
+            "3. 본규격": df_bid_out,
+            "4. 관심사업": df_track_out,
+            "5. 찜한공고": df_fav_out,
+            "6. 낙찰결과": df_awards if not df_awards.empty else pd.DataFrame(),
+        },
+        today.strftime("%Y-%m-%d %H:%M"),
+    )
 
 print(f"\n전체 완료! 총 소요시간: {time.time() - t_start_all:.1f}초")
