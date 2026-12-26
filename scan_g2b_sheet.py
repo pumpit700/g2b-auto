@@ -1515,22 +1515,64 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     table.card-table, table.card-table thead, table.card-table tbody, table.card-table th, table.card-table td, table.card-table tr {{ display: block; width: 100%; }}
     table.card-table thead {{ display: none; }}
     table.card-table tbody tr {{
-      background: var(--card); border-radius: 16px;
-      padding: 13px 15px; margin-bottom: 10px; box-shadow: var(--shadow);
-    }}
-    table.card-table tbody td {{
-      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
-      padding: 4px 0; border: none; text-align: right !important; white-space: normal !important;
-      font-size: 12.5px; line-height: 1.45;
-    }}
-    table.card-table tbody td::before {{
-      content: attr(data-label); flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--muted); text-align: left;
-    }}
-    table.card-table tbody td.card-title {{
-      display: block; text-align: left !important; font-size: 14px; font-weight: 700;
-      padding: 4px 0 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border-light); color: var(--text);
-    }}
-    table.card-table tbody td.card-title::before {{ display: none; }}
+    display: block;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }}
+  table.card-table tbody td {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 2.5px 2px;
+    font-size: 12px;
+    line-height: 1.3;
+    border-bottom: none;
+  }}
+  table.card-table tbody td::before {{
+    content: attr(data-label);
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-right: 8px;
+  }}
+  table.card-table tbody td.card-title {{
+    display: block;
+    text-align: left !important;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 4px 2px;
+    margin: 2px 0 4px 0;
+    border-bottom: 1px solid var(--border-light);
+    color: var(--text);
+  }}
+  table.card-table tbody td.card-title::before {{ display: none; }}
+  .pager {{
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 0 24px 0;
+    font-size: 13px;
+    font-weight: 600;
+  }}
+  .pager button {{
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    padding: 6px 14px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+  }}
+  .pager button:disabled {{
+    opacity: 0.4;
+    cursor: not-allowed;
+  }}
     table.card-table tbody td[data-label="찜"]:empty {{ display: none; }}
     .cal-grid-table td {{ height: 68px; padding: 4px; }}
   }}
@@ -1826,19 +1868,68 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     applyReadMarks();
     renderCalendar();
   }});
-  function applyFilter() {{
+  let currentPage = 1;
+const PAGE_SIZE = 10;
+
+function applyFilter(resetPage = true) {{
+    if (resetPage) currentPage = 1;
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
     const minAmt = parseFloat(document.getElementById('amtFilter').value || '0');
     const panel = document.querySelector('#view-g2b .panel.active');
     if (!panel) return;
-    panel.querySelectorAll('tbody tr').forEach(tr => {{
-      const txt = tr.innerText.toLowerCase();
-      const rowCat = tr.getAttribute('data-cat') || '';
-      const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
-      tr.style.display = ((!q || txt.includes(q)) && (!cat || rowCat === cat) && (minAmt === 0 || rowAmt >= minAmt)) ? '' : 'none';
+
+    const allRows = Array.from(panel.querySelectorAll('tbody tr'));
+    const matchedRows = [];
+    allRows.forEach(tr => {{
+        const txt = tr.innerText.toLowerCase();
+        const rowCat = tr.getAttribute('data-cat') || '';
+        const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
+        const ok = (!q || txt.includes(q)) && (!cat || rowCat === cat) && (minAmt === 0 || rowAmt >= minAmt);
+        if (ok) {{
+            matchedRows.push(tr);
+        }} else {{
+            tr.style.display = 'none';
+        }}
     }});
-  }}
+
+    const isMobile = window.innerWidth <= 1024;
+    let pager = panel.querySelector('.pager');
+
+    if (!isMobile) {{
+        matchedRows.forEach(tr => tr.style.display = '');
+        if (pager) pager.style.display = 'none';
+        return;
+    }}
+
+    const totalPages = Math.max(1, Math.ceil(matchedRows.length / PAGE_SIZE));
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+
+    const start = (currentPage - 1) * PAGE_SIZE;
+    const end = start + PAGE_SIZE;
+    matchedRows.forEach((tr, i) => {{
+        tr.style.display = (i >= start && i < end) ? '' : 'none';
+    }});
+
+    if (!pager) {{
+        pager = document.createElement('div');
+        pager.className = 'pager';
+        panel.appendChild(pager);
+    }}
+    pager.style.display = 'flex';
+    pager.innerHTML = `
+        <button type="button" ${{currentPage <= 1 ? 'disabled' : ''}} onclick="changePage(-1)">◀ 이전</button>
+        <span>${{currentPage}} / ${{totalPages}} (${{matchedRows.length}}건)</span>
+        <button type="button" ${{currentPage >= totalPages ? 'disabled' : ''}} onclick="changePage(1)">다음 ▶</button>
+    `;
+}}
+
+function changePage(delta) {{
+    currentPage += delta;
+    applyFilter(false);
+    window.scrollTo({{ top: 0, behavior: 'smooth' }});
+}}
   function copyText(btn) {{
     const txt = btn.getAttribute('data-copy') || '';
     if (!txt) return;
