@@ -12,7 +12,6 @@ import google.generativeai as genai
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
-
 # ==========================================
 # [환경변수] GitHub Secrets에서 자동 로드
 # ==========================================
@@ -81,6 +80,7 @@ FINAL_SHEET_ORDER = [
     "제외키워드",
 ]
 
+
 def connect_gsheet():
     creds_dict = json.loads(GCP_SA_KEY)
     scopes = [
@@ -91,11 +91,13 @@ def connect_gsheet():
     gc = gspread.authorize(creds)
     return gc.open(SPREADSHEET_NAME)
 
+
 def get_or_create_clean_ws(sh, title, rows=200, cols=20):
     try:
         return sh.worksheet(title)
     except gspread.WorksheetNotFound:
         return sh.add_worksheet(title=title, rows=rows, cols=cols)
+
 
 def load_existing_sheet_df(sh, sheet_name):
     try:
@@ -104,6 +106,7 @@ def load_existing_sheet_df(sh, sheet_name):
         return pd.DataFrame(rows) if rows else pd.DataFrame()
     except Exception:
         return pd.DataFrame()
+
 
 def cleanup_and_reorder_sheets(sh):
     remove_targets = {"4. 관심사업"}
@@ -128,6 +131,7 @@ def cleanup_and_reorder_sheets(sh):
         except Exception as e:
             print(f"   -> 시트 정렬 안내: {e}")
 
+
 def parse_date_safe(val):
     digits = re.sub(r"[^0-9]", "", str(val or ""))
     if len(digits) >= 8:
@@ -136,6 +140,7 @@ def parse_date_safe(val):
         except ValueError:
             return None
     return None
+
 
 def parse_datetime_safe(val):
     s = str(val or "").strip()
@@ -152,6 +157,7 @@ def parse_datetime_safe(val):
     except ValueError:
         return None
     return None
+
 
 def is_in_new_slot(dt_val, now_kst):
     dt = parse_datetime_safe(dt_val)
@@ -180,6 +186,7 @@ def is_in_new_slot(dt_val, now_kst):
         return t_1201 <= dt <= t_1800
     return t_1801 <= dt <= t_2300
 
+
 def parse_num_safe(val):
     s = re.sub(r"[^0-9.]", "", str(val or ""))
     if not s:
@@ -188,6 +195,7 @@ def parse_num_safe(val):
         return float(s)
     except ValueError:
         return 0.0
+
 
 def format_amt_kr(val):
     n = parse_num_safe(val)
@@ -199,10 +207,12 @@ def format_amt_kr(val):
         return f"{int(round(n/10_000)):,}만"
     return f"{int(n):,}원"
 
+
 def norm_title_key(text):
     t = re.sub(r"\([^)]*\)", "", str(text or ""))
     t = re.sub(r"\[[^\]]*\]", "", t)
     return re.sub(r"[^\w]", "", t).upper()
+
 
 def stage_rank(stage_text):
     s = str(stage_text or "")
@@ -213,6 +223,7 @@ def stage_rank(stage_text):
     if "발주계획" in s:
         return 1
     return 0
+
 
 def extract_key_from_row(row_dict):
     for no_col in ("공고번호", "사전규격등록번호", "발주계획번호", "공고/등록번호"):
@@ -225,15 +236,18 @@ def extract_key_from_row(row_dict):
             return f"TITLE:{norm_title_key(val)}"
     return ""
 
+
 def is_favorited(row_key, title, fav_keys, fav_title_keys):
     if row_key and row_key in fav_keys:
         return True
     t_key = norm_title_key(title)
     return bool(t_key and t_key in fav_title_keys)
 
+
 def is_checked_fav(val):
     s = str(val if val is not None else "").strip().upper()
     return s in ("TRUE", "★", "1", "Y", "YES", "ㅇ")
+
 
 def clean_val(v):
     if pd.isna(v):
@@ -241,6 +255,7 @@ def clean_val(v):
     if isinstance(v, (bool, int, float)):
         return v
     return str(v)
+
 
 # ==========================================
 # 엑셀 로드 (코이카 / 유관기관)
@@ -275,11 +290,13 @@ def load_excel_with_links(path):
         print(f"   [{path}] 엑셀 로드 안내: {e}")
         return pd.DataFrame(), []
 
+
 # ==========================================
 # 구글 시트 서식 + 체크박스 + 진행상태 드롭다운
 # ==========================================
 CENTER_KEYS = ("사업분야", "세부분류", "구분", "번호", "담당자", "일자", "일시", "마감", "발주시기", "단계", "키워드", "투찰률", "업체수", "매칭출처", "원본시트", "수원국", "입찰구분", "계약방법", "발주예정시기", "나라장터상태", "진행상태", "전환여부", "예산변화")
 MONEY_KEYS = ("예산", "추정가격", "기초/추정금액", "낙찰금액", "입찰한도액")
+
 
 def hex_to_rgb(hex_str):
     h = hex_str.lstrip("#")
@@ -289,6 +306,7 @@ def hex_to_rgb(hex_str):
         "blue": int(h[4:6], 16) / 255.0,
     }
 
+
 RGB_HEADER = hex_to_rgb("1C1C1E")
 RGB_WHITE = hex_to_rgb("FFFFFF")
 RGB_HIGHLIGHT = hex_to_rgb("FEF3C7")
@@ -296,6 +314,7 @@ RGB_FAV = hex_to_rgb("FDE68A")
 RGB_FAV_TEXT = hex_to_rgb("B45309")
 RGB_LINK = hex_to_rgb("007AFF")
 RGB_BORDER = hex_to_rgb("E5E5EA")
+
 
 def get_col_width_px(col_name):
     if col_name == "찜":
@@ -325,6 +344,7 @@ def get_col_width_px(col_name):
     if "링크" in col_name:
         return 135
     return 125
+
 
 def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False, status_dropdown=False):
     ws = get_or_create_clean_ws(sh, sheet_name, rows=max(len(df) + 10, min_rows, 50), cols=max(len(df.columns) + 2, 10))
@@ -442,6 +462,7 @@ def write_and_style_sheet(sh, sheet_name, df, min_rows=2, use_checkbox=False, st
     except Exception as e:
         print(f"   [{sheet_name}] 서식 적용 안내: {e}")
 
+
 def load_prev_tracking_stages(sh):
     prev_map = {}
     try:
@@ -455,6 +476,7 @@ def load_prev_tracking_stages(sh):
     except Exception:
         pass
     return prev_map
+
 
 def load_and_style_watch_keywords(sh):
     rows_data = []
@@ -480,6 +502,7 @@ def load_and_style_watch_keywords(sh):
         rows_data = default_rows
     write_and_style_sheet(sh, "관심키워드", pd.DataFrame(rows_data, columns=["추적키워드", "비고"]), min_rows=25)
     return [r["추적키워드"] for r in rows_data if r["추적키워드"]]
+
 
 def load_and_style_exclude_keywords(sh):
     rows_data = []
@@ -508,6 +531,7 @@ def load_and_style_exclude_keywords(sh):
         rows_data = default_rows
     write_and_style_sheet(sh, "제외키워드", pd.DataFrame(rows_data, columns=["제외키워드", "사유"]), min_rows=25)
     return [r["제외키워드"] for r in rows_data if r["제외키워드"]]
+
 
 def load_and_sync_favorites_gsheet(sh):
     fav_records = []
@@ -614,10 +638,12 @@ def load_and_sync_favorites_gsheet(sh):
     print(f"   -> 찜한 공고 양방향 동기화 완료 (총 {len(df_fav)}건 / 신규 {newly_added}건 / 해제 {removed_cnt}건)")
     return df_fav, fav_keys, fav_title_keys
 
+
 # ==========================================
 # 나라장터 API 호출 (타임아웃 30초 + 3회 재시도)
 # ==========================================
 UNQUOTED_KEY = requests.utils.unquote(DATA_GO_KR_KEY)
+
 
 def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_pages=10):
     url = f"{base_url}/{api_path}"
@@ -666,11 +692,13 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
     print(f"   [{category_name}:{api_path}] 수집 {len(all_items)}건")
     return all_items
 
+
 keywords = (
     "방송", "음향", "영상", "ICT", "네트워크", "서버", "인프라", "장비", "기자재", "구축",
     "ODA", "코이카", "KOICA", "수출입은행", "EDCF", "무상원조", "대외경제협력기금", "개도국", "해외조달", "한국국제협력단",
     "시스템", "스튜디오", "강의실", "실험",
 )
+
 
 def match_keywords(title, org="", exclude_list=None):
     combined = f"{title} {org}".upper()
@@ -678,6 +706,7 @@ def match_keywords(title, org="", exclude_list=None):
     if any(str(ex).upper() in str(title).upper() for ex in ex_words if str(ex).strip()):
         return False
     return any(k.upper() in combined for k in keywords)
+
 
 def fallback_classify(title, org="", exclude_list=None):
     t = f"{title} {org}".upper()
@@ -700,7 +729,9 @@ def fallback_classify(title, org="", exclude_list=None):
         return {"사업분야": "ICT·인프라", "세부분류": "통합시스템", "핵심키워드": "#시스템 #구축"}
     return {"사업분야": "확인필요", "세부분류": "기타장비", "핵심키워드": ""}
 
+
 ai_cache = {}
+
 
 def _classify_batch(batch_texts):
     prompt = f"""
@@ -731,6 +762,7 @@ def _classify_batch(batch_texts):
     except Exception:
         return {}
 
+
 def populate_ai_cache_parallel(all_texts):
     uncached = list({t for t in all_texts if t and t not in ai_cache})
     if not uncached:
@@ -743,6 +775,7 @@ def populate_ai_cache_parallel(all_texts):
         if idx < len(batches) - 1:
             time.sleep(4.5)
 
+
 # ==========================================
 # iOS 스타일 통합 웹 대시보드
 # ==========================================
@@ -752,6 +785,7 @@ def resolve_direct_bid_link(row):
         if val.startswith("http") and "g2b.go.kr/link" in val:
             return val
     return ""
+
 
 def status_badge_html(val):
     s = str(val or "").strip()
@@ -767,6 +801,7 @@ def status_badge_html(val):
     }
     return f'<span class="st-badge {cls_map.get(s, "st-default")}">{html.escape(s)}</span>'
 
+
 def dday_badge_html(val):
     d = parse_date_safe(val)
     if d is None:
@@ -779,6 +814,7 @@ def dday_badge_html(val):
     if diff <= 3:
         return f'<span class="dday d-soon">D-{diff}</span>'
     return f'<span class="dday d-normal">D-{diff}</span>'
+
 
 def build_org_history_map(df_awards):
     org_map = {}
@@ -820,9 +856,11 @@ def build_org_history_map(df_awards):
         org_map[org_s] = {
             "count": int(len(grp)),
             "avg_rate": avg_rate,
-"period": f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')} (데이터 {min_dt} ~ {max_dt})" if min_dt != "알수없음" else f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')}",            "details": details,
+            "period": f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')} (데이터 {min_dt} ~ {max_dt})" if min_dt != "알수없음" else f"{award_cutoff_date.strftime('%Y-%m-%d')} ~ {today_date.strftime('%Y-%m-%d')}",
+            "details": details,
         }
     return org_map
+
 
 def build_awards_stats_html(df_awards):
     if df_awards is None or df_awards.empty:
@@ -879,6 +917,7 @@ def build_awards_stats_html(df_awards):
       </div>
     </div>'''
 
+
 def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=None, exclude_keywords=None, df_koica=None, koica_links=None, df_ext=None, ext_links=None):
     def get_row_amount(row):
         for k in ("추정가격", "배정예산액", "예산금액", "예산/추정가격", "기초/추정금액"):
@@ -914,10 +953,13 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         if col in ("발주/수요기관", "발주기관", "수요기관"):
             org_s = str(v).strip()
             if org_s in org_history_map:
-                return f'{html.escape(org_s)}<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
-            return html.escape(org_s)
+                return (
+                    f'<span class="org-val">{html.escape(org_s)}</span>'
+                    f'<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
+                )
+            return f'<span class="org-val">{html.escape(org_s)}</span>'
         if col in ("마감일시", "의견등록마감일", "마감/발주시기"):
-            base = html.escape(str(v))
+            base = f'<span class="date-val">{html.escape(str(v))}</span>'
             badge = dday_badge_html(v)
             return f'{base} {badge}' if badge else base
         if col == "공고번호":
@@ -1231,7 +1273,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
                     )
                     continue
                 is_title = c in TITLE_COLS
-                cls = "card-title" if is_title else ("num" if any(k in c for k in MONEY_KEYS) and "변화" not in c else ("ctr" if (c in ("찜", "진행상태", "현재단계", "전환여부", "예산변화") or "링크" in c or any(k in c for k in CENTER_KEYS)) else ""))                
+                cls = "card-title" if is_title else ("num" if any(k in c for k in MONEY_KEYS) and "변화" not in c else ("ctr" if (c in ("찜", "진행상태", "현재단계", "전환여부", "예산변화") or "링크" in c or any(k in c for k in CENTER_KEYS)) else ""))
                 val_to_fmt = "" if c == "규격서첨부" else row[c]
                 tds.append(f'<td class="{cls}" data-label="{html.escape(c, quote=True)}">{fmt_cell(tab_name, row, c, val_to_fmt)}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
@@ -1259,9 +1301,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         rows_s = []
         for r_i, (_, row) in enumerate(df.iterrows()):
             row_lk = links[r_i] if links and r_i < len(links) else {}
-            row_text_all = " ".join(str(row.get(c, "")) for c in hdrs).upper()
-            kw_match = [k for k in (watch_keywords or []) if k.upper() in row_text_all]
-            is_posted = "게시" in str(row.get("나라장터상태", ""))
             tr_cls = ""
             tds = []
             for c in hdrs:
@@ -1385,7 +1424,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .status-pill-row {{ display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border-light); font-size: 13.5px; font-weight: 600; }}
   #weeklySummaryBox {{ width: 100%; flex: 1; min-height: 185px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; font-size: 12.5px; line-height: 1.55; font-family: inherit; resize: vertical; background: var(--row-alt); color: var(--text); }}
 
-  /* iOS Segmented Control for Tabs */
   .toolbar {{ background: var(--header-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); padding: 12px 22px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; width: 100%; max-width: 100%; }}
   .tabs-scroll {{ display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; background: var(--seg-bg); padding: 4px; border-radius: 14px; max-width: 100%; }}
   .tab-btn {{ border: none; background: transparent; color: var(--muted); padding: 8px 13px; border-radius: 10px; font-size: 13px; cursor: pointer; font-weight: 600; white-space: nowrap; flex-shrink: 0; transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1); }}
@@ -1420,7 +1458,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .bid-link {{ color: inherit; text-decoration: none; font-weight: 600; cursor: pointer; }}
   .bid-link:hover {{ color: var(--primary); text-decoration: underline; }}
   .is-read {{ opacity: 0.45 !important; }}
-  .kw-sub {{ font-size: 11px; color: var(--muted); margin-top: 3px; }}
   .ext-ico {{ margin-left: 4px; font-size: 11px; color: var(--muted); font-weight: 700; }}
   .copy-btn, .org-btn {{ margin-left: 6px; padding: 2px 8px; font-size: 10.5px; border: 1px solid var(--border); background: var(--row-alt); color: var(--primary); font-weight: 600; border-radius: 7px; cursor: pointer; vertical-align: middle; white-space: nowrap; }}
   .copy-btn.big {{ padding: 6px 12px; font-size: 12px; background: var(--primary); color: #fff; border-color: var(--primary); border-radius: 9px; }}
@@ -1439,7 +1476,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .st-hold {{ background: var(--seg-bg); color: var(--text-sub); }}
   .st-drop {{ background: var(--seg-bg); color: var(--muted); }}
   .dl-btn {{ display: inline-block; padding: 5px 10px; background: var(--primary); color: #fff !important; text-decoration: none; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }}
-.spec-links {{ display: flex; gap: 4px; flex-wrap: nowrap; white-space: nowrap; align-items: center; justify-content: flex-start; }}
+  .spec-links {{ display: flex; gap: 4px; flex-wrap: nowrap; white-space: nowrap; align-items: center; justify-content: flex-start; }}
   .empty {{ text-align: center; padding: 36px; color: var(--muted); }}
   .info-card {{ margin: 16px 22px; padding: 22px; background: var(--card); border-radius: 18px; line-height: 1.65; box-shadow: var(--shadow); }}
   .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; padding: 14px 22px; }}
@@ -1461,7 +1498,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .admin-btn.green {{ background: var(--green); color: #fff !important; }}
   .admin-btn.amber {{ background: var(--orange); color: #fff !important; }}
 
-  /* Interactive Full-Height Calendar */
   .cal-layout {{ display: grid; grid-template-columns: 1fr 310px; gap: 16px; padding: 16px 22px 24px; min-height: calc(100vh - 96px); }}
   .cal-main-card, .cal-side-card {{ background: var(--card); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0; }}
   .cal-toolbar {{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; }}
@@ -1480,7 +1516,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .cal-side-item {{ padding: 10px 0; border-bottom: 1px solid var(--border-light); }}
   .cal-side-item:last-child {{ border-bottom: none; }}
 
-  /* Modal */
   .modal-bg {{ display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 200; align-items: center; justify-content: center; padding: 16px; }}
   .modal-bg.open {{ display: flex; }}
   .modal-box {{ background: var(--card); color: var(--text); border-radius: 20px; max-width: 560px; width: 100%; max-height: 82vh; overflow-y: auto; padding: 22px; box-shadow: 0 24px 48px rgba(0,0,0,0.28); }}
@@ -1528,80 +1563,110 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     table.card-table, table.card-table thead, table.card-table tbody, table.card-table th, table.card-table td, table.card-table tr {{ display: block; width: 100%; }}
     table.card-table thead {{ display: none; }}
     table.card-table tbody tr {{
-    display: block;
-    margin-bottom: 8px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--card);
-  }}
-  table.card-table tbody td {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 2.5px 2px;
-    font-size: 12px;
-    line-height: 1.3;
-    border-bottom: none;
-  }}
-  table.card-table tbody td::before {{
-    content: attr(data-label);
-    flex-shrink: 0;
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--muted);
-    margin-right: 8px;
-  }}
-table.card-table tbody td.card-title {{
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-    text-align: left !important;
-    font-size: 14.5px;
-    font-weight: 700;
-    line-height: 1.35;
-    padding: 5px 2px 6px 2px;
-    margin: 2px 0 4px 0;
-    border-bottom: 1px solid var(--border-light);
-    color: var(--text);
-  }}
-  table.card-table tbody td.card-title::before {{ display: none; }}
-  table.card-table tbody td.card-title button {{
-    flex-shrink: 0;
-    margin-top: 1px;
-  }}
-  table.card-table tbody td[data-label="규격서첨부"] {{
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 5px;
-  }}
-  table.card-table tbody td[data-label="규격서첨부"]::before {{
-    margin-right: auto;
-  }}
-  .pager {{
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 0 24px 0;
-    font-size: 13px;
-    font-weight: 600;
-  }}
-  .pager button {{
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--text);
-    padding: 6px 14px;
-    border-radius: 10px;
-    cursor: pointer;
-    font-size: 12.5px;
-    font-weight: 600;
-  }}
-  .pager button:disabled {{
-    opacity: 0.4;
-    cursor: not-allowed;
-  }}
+      display: block;
+      margin-bottom: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }}
+    table.card-table tbody td {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 2.5px 2px;
+      font-size: 12px;
+      line-height: 1.3;
+      border-bottom: none;
+    }}
+    table.card-table tbody td[data-label="발주기관"],
+    table.card-table tbody td[data-label="수요기관"],
+    table.card-table tbody td[data-label="발주/수요기관"],
+    table.card-table tbody td[data-label="의견등록마감일"],
+    table.card-table tbody td[data-label="마감일시"],
+    table.card-table tbody td[data-label="마감/발주시기"] {{
+      flex-wrap: nowrap;
+      gap: 8px;
+    }}
+    table.card-table tbody td[data-label="발주기관"] .org-val,
+    table.card-table tbody td[data-label="수요기관"] .org-val,
+    table.card-table tbody td[data-label="발주/수요기관"] .org-val,
+    table.card-table tbody td[data-label="의견등록마감일"] .date-val,
+    table.card-table tbody td[data-label="마감일시"] .date-val,
+    table.card-table tbody td[data-label="마감/발주시기"] .date-val {{
+      margin-left: auto;
+      text-align: right;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }}
+    table.card-table tbody td[data-label="발주기관"] > .org-btn,
+    table.card-table tbody td[data-label="수요기관"] > .org-btn,
+    table.card-table tbody td[data-label="발주/수요기관"] > .org-btn,
+    table.card-table tbody td[data-label="의견등록마감일"] > .dday,
+    table.card-table tbody td[data-label="마감일시"] > .dday,
+    table.card-table tbody td[data-label="마감/발주시기"] > .dday {{
+      flex-shrink: 0;
+    }}
+    table.card-table tbody td::before {{
+      content: attr(data-label);
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-right: 8px;
+    }}
+    table.card-table tbody td.card-title {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      text-align: left !important;
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.35;
+      padding: 5px 2px 6px 2px;
+      margin: 2px 0 4px 0;
+      border-bottom: 1px solid var(--border-light);
+      color: var(--text);
+    }}
+    table.card-table tbody td.card-title::before {{ display: none; }}
+    table.card-table tbody td.card-title button {{
+      flex-shrink: 0;
+      margin-top: 1px;
+    }}
+    table.card-table tbody td[data-label="규격서첨부"] {{
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 5px;
+    }}
+    table.card-table tbody td[data-label="규격서첨부"]::before {{
+      margin-right: auto;
+    }}
+    .pager {{
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 0 24px 0;
+      font-size: 13px;
+      font-weight: 600;
+    }}
+    .pager button {{
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 6px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+    }}
+    .pager button:disabled {{
+      opacity: 0.4;
+      cursor: not-allowed;
+    }}
     table.card-table tbody td[data-label="찜"]:empty {{ display: none; }}
     .cal-grid-table td {{ height: 68px; padding: 4px; }}
   }}
@@ -1635,7 +1700,8 @@ table.card-table tbody td.card-title {{
      <h1 id="pageTitle" onclick="openView('home')" title="클릭하면 홈으로 이동" style="cursor:pointer;">홈</h1>
     </div>
     <div class="header-right">
-        <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>갱신시간: 평일 08:13~23:43 (30분 간격) / 주말,공휴일 09:05~18:05 (1시간 간격)</div>    </div>
+        <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>갱신시간: 평일 08:13~23:43 (30분 간격) / 주말,공휴일 09:05~18:05 (1시간 간격)</div>
+    </div>
   </header>
 
   <section id="view-home" class="view active">{home_html}</section>
@@ -1810,7 +1876,7 @@ table.card-table tbody td.card-title {{
         <div class="org-detail-item">
           <div><strong>${{d.company}}</strong> <span class="muted">(${{d.date}})</span></div>
           <div>${{d.title}}</div>
-<div class="muted">낙찰금액: <strong>${{d.amt}} 원</strong> · 낙찰률: <strong>${{d.rate}}</strong></div>
+          <div class="muted">낙찰금액: <strong>${{d.amt}} 원</strong> · 낙찰률: <strong>${{d.rate}}</strong></div>
         </div>
       `).join('');
       const cleanPeriod = (info.period || '').split('(')[0].trim();
@@ -1835,9 +1901,9 @@ table.card-table tbody td.card-title {{
     const amt = btn.getAttribute('data-amt') || '알수없음';
     const dt = btn.getAttribute('data-dt') || '-';
     const url = (btn.getAttribute('data-url') || 'https://www.g2b.go.kr').replace(/\/$/, '');
-      const text = `[ ${{title}} ]\n- 사업분야: ${{cat}}\n- 수요기관: ${{org}}\n- 배정예산: ${{amt}}\n- 마감/일정: ${{dt}}\n- 링크: ${{url}}`;
-      if (navigator.share) {{
-        navigator.share({{ title: title, text: text }}).catch(() => {{}});
+    const text = `[ ${{title}} ]\n- 사업분야: ${{cat}}\n- 수요기관: ${{org}}\n- 배정예산: ${{amt}}\n- 마감/일정: ${{dt}}\n- 링크: ${{url}}`;
+    if (navigator.share) {{
+      navigator.share({{ title: title, text: text }}).catch(() => {{}});
     }} else {{
       navigator.clipboard.writeText(text).then(() => {{
         const orig = btn.textContent;
@@ -1899,9 +1965,9 @@ table.card-table tbody td.card-title {{
     renderCalendar();
   }});
   let currentPage = 1;
-const PAGE_SIZE = 10;
+  const PAGE_SIZE = 10;
 
-function applyFilter(resetPage = true) {{
+  function applyFilter(resetPage = true) {{
     if (resetPage) currentPage = 1;
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
@@ -1912,24 +1978,24 @@ function applyFilter(resetPage = true) {{
     const allRows = Array.from(panel.querySelectorAll('tbody tr'));
     const matchedRows = [];
     allRows.forEach(tr => {{
-        const txt = tr.innerText.toLowerCase();
-        const rowCat = tr.getAttribute('data-cat') || '';
-        const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
-        const ok = (!q || txt.includes(q)) && (!cat || rowCat === cat) && (minAmt === 0 || rowAmt >= minAmt);
-        if (ok) {{
-            matchedRows.push(tr);
-        }} else {{
-            tr.style.display = 'none';
-        }}
+      const txt = tr.innerText.toLowerCase();
+      const rowCat = tr.getAttribute('data-cat') || '';
+      const rowAmt = parseFloat(tr.getAttribute('data-amt') || '0');
+      const ok = (!q || txt.includes(q)) && (!cat || rowCat === cat) && (minAmt === 0 || rowAmt >= minAmt);
+      if (ok) {{
+        matchedRows.push(tr);
+      }} else {{
+        tr.style.display = 'none';
+      }}
     }});
 
     const isMobile = window.innerWidth <= 1024;
     let pager = panel.querySelector('.pager');
 
     if (!isMobile) {{
-        matchedRows.forEach(tr => tr.style.display = '');
-        if (pager) pager.style.display = 'none';
-        return;
+      matchedRows.forEach(tr => tr.style.display = '');
+      if (pager) pager.style.display = 'none';
+      return;
     }}
 
     const totalPages = Math.max(1, Math.ceil(matchedRows.length / PAGE_SIZE));
@@ -1939,27 +2005,27 @@ function applyFilter(resetPage = true) {{
     const start = (currentPage - 1) * PAGE_SIZE;
     const end = start + PAGE_SIZE;
     matchedRows.forEach((tr, i) => {{
-        tr.style.display = (i >= start && i < end) ? '' : 'none';
+      tr.style.display = (i >= start && i < end) ? '' : 'none';
     }});
 
     if (!pager) {{
-        pager = document.createElement('div');
-        pager.className = 'pager';
-        panel.appendChild(pager);
+      pager = document.createElement('div');
+      pager.className = 'pager';
+      panel.appendChild(pager);
     }}
     pager.style.display = 'flex';
     pager.innerHTML = `
-        <button type="button" ${{currentPage <= 1 ? 'disabled' : ''}} onclick="changePage(-1)">◀ 이전</button>
-        <span>${{currentPage}} / ${{totalPages}} (${{matchedRows.length}}건)</span>
-        <button type="button" ${{currentPage >= totalPages ? 'disabled' : ''}} onclick="changePage(1)">다음 ▶</button>
+      <button type="button" ${{currentPage <= 1 ? 'disabled' : ''}} onclick="changePage(-1)">◀ 이전</button>
+      <span>${{currentPage}} / ${{totalPages}} (${{matchedRows.length}}건)</span>
+      <button type="button" ${{currentPage >= totalPages ? 'disabled' : ''}} onclick="changePage(1)">다음 ▶</button>
     `;
-}}
+  }}
 
-function changePage(delta) {{
+  function changePage(delta) {{
     currentPage += delta;
     applyFilter(false);
     window.scrollTo({{ top: 0, behavior: 'smooth' }});
-}}
+  }}
   function copyText(btn) {{
     const txt = btn.getAttribute('data-copy') || '';
     if (!txt) return;
@@ -2001,6 +2067,7 @@ function changePage(delta) {{
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(page)
     print("   -> 통합 대시보드 index.html 생성 완료")
+
 
 # ==========================================
 # 실행 시작
@@ -2044,6 +2111,8 @@ with ThreadPoolExecutor(max_workers=4) as executor:
 raw_plans = results_map.get("plan_thng", []) + results_map.get("plan_servc", []) + results_map.get("plan_frgcpt", [])
 raw_prespec = results_map.get("pre_thng", []) + results_map.get("pre_servc", []) + results_map.get("pre_frgcpt", [])
 raw_bids = results_map.get("bid_thng", []) + results_map.get("bid_servc", []) + results_map.get("bid_frgcpt", [])
+
+
 def fetch_awards_1year(base_url, api_path, category_name):
     items_all = []
     cur_end = today
@@ -2060,6 +2129,7 @@ def fetch_awards_1year(base_url, api_path, category_name):
         cur_end = cur_start - datetime.timedelta(days=1)
     return items_all
 
+
 print("   -> 낙찰결과 최근 1년치(30일 단위 분할) 수집 중...")
 award_tasks = [
     (scs_base, "getScsbidListSttusThng", "물품"),
@@ -2074,6 +2144,7 @@ with ThreadPoolExecutor(max_workers=3) as executor:
             raw_awards.extend(fut.result())
         except Exception as e:
             print(f"   -> 낙찰결과 1년치 수집 중 오류: {e}")
+
 print("2. 타겟 사업 분류 중...")
 filtered_plans = [p for p in raw_plans if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", "") or p.get("dminsttNm", ""), exclude_keywords)]
 filtered_prespec = [p for p in raw_prespec if match_keywords(p.get("bizNm", "") or p.get("prdctClsfcNoNm", ""), p.get("orderInsttNm", ""), exclude_keywords)]
