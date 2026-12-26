@@ -1241,8 +1241,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         "1. 발주계획": (
             "warn",
             "공유 제한(본공고 전용)",
-            "발주계획은 나라장터 공고 URL이 없어 직접 링크 공유가 불가합니다. <strong>3. 본규격(본공고)</strong>에서만 공유 가능합니다.",
-        ),
+            "발주계획 및 사전규격은 나라장터 오픈API에서 개별 공고 상세 URL 제공이 제한되어 직접 링크 공유가 불가합니다. <strong>3. 본규격(본공고)</strong>에서 공유해 주세요.",        ),
         "2. 사전규격": (
             "warn",
             "공유 제한(본공고 전용)",
