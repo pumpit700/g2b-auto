@@ -1241,7 +1241,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         "1. 발주계획": (
             "warn",
             "공유 제한(본공고 전용)",
-            "발주계획 및 사전규격은 나라장터 오픈API에서 개별 공고 상세 URL 제공이 제한되어 직접 링크 공유가 불가합니다. <strong>3. 본규격(본공고)</strong>에서 공유해 주세요.",        ),
+            "발주계획 및 사전규격은 나라장터 오픈API에서 개별 공고 상세 URL 제공이 제한되어 직접 링크 공유가 불가합니다. <strong>3. 본규격(본공고)</strong>에서 공유해 주세요.",
+        ),
         "2. 사전규격": (
             "warn",
             "공유 제한(본공고 전용)",
@@ -1590,44 +1591,39 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     color: #fff;
   }}
 
+  /* 맨 위로 플로팅 버튼 (↑) */
+  .scroll-top-btn {{
+    position: fixed;
+    right: 16px;
+    bottom: 22px;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--primary);
+    font-size: 18px;
+    font-weight: 800;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+    cursor: pointer;
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(10px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }}
+  .scroll-top-btn.show {{
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }}
+
   @media (max-width: 960px) {{
     .home-split, .home-sub-split, .cal-layout {{ grid-template-columns: 1fr; }}
     .cal-grid-table {{ height: auto; }}
-  }}
-  .table-wrap.turn-next {{
-    animation: pageTurnNext 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }}
-  .table-wrap.turn-prev {{
-    animation: pageTurnPrev 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }}
-  @keyframes pageTurnNext {{
-    0% {{ opacity: 0.25; transform: translateX(28px) scale(0.99); }}
-    100% {{ opacity: 1; transform: translateX(0) scale(1); }}
-  }}
-  @keyframes pageTurnPrev {{
-    0% {{ opacity: 0.25; transform: translateX(-28px) scale(0.99); }}
-    100% {{ opacity: 1; transform: translateX(0) scale(1); }}
-  }}
-  .page-toast {{
-    position: fixed;
-    left: 50%;
-    bottom: 20px;
-    transform: translate(-50%, 14px);
-    background: rgba(28, 28, 30, 0.92);
-    color: #fff;
-    padding: 8px 15px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
-    z-index: 300;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.16s ease, transform 0.16s ease;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26);
-  }}
-  .page-toast.show {{
-    opacity: 1;
-    transform: translate(-50%, 0);
   }}
   @media (max-width: 1024px) {{
     header {{
@@ -1746,26 +1742,55 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     }}
     .pager {{
       display: flex;
-      justify-content: center;
+      flex-direction: column;
       align-items: center;
       gap: 10px;
-      padding: 12px 0 24px 0;
-      font-size: 13px;
-      font-weight: 600;
+      padding: 12px 0 28px 0;
     }}
-    .pager button {{
+    .load-more-btn {{
+      width: 100%;
+      max-width: 360px;
+      border: 1px solid var(--primary);
+      background: var(--card);
+      color: var(--primary);
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+    }}
+    .load-more-btn:active {{
+      transform: scale(0.98);
+    }}
+    .page-nums {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      max-width: 100%;
+    }}
+    .page-num-btn {{
+      min-width: 30px;
+      height: 30px;
+      padding: 0 8px;
       border: 1px solid var(--border);
       background: var(--card);
-      color: var(--text);
-      padding: 6px 14px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-size: 12.5px;
+      color: var(--text-sub);
+      border-radius: 8px;
+      font-size: 12px;
       font-weight: 600;
+      cursor: pointer;
     }}
-    .pager button:disabled {{
-      opacity: 0.4;
-      cursor: not-allowed;
+    .page-num-btn.active {{
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+      font-weight: 800;
+    }}
+    .pager-info {{
+      font-size: 11.5px;
+      color: var(--muted);
     }}
     table.card-table tbody td[data-label="찜"]:empty {{ display: none; }}
     .cal-grid-table td {{ height: 68px; padding: 4px; }}
@@ -1862,6 +1887,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     </div>
   </section>
 </div>
+
+<button type="button" id="scrollTopBtn" class="scroll-top-btn" onclick="window.scrollTo({{top:0, behavior:'smooth'}})" title="맨 위로 이동">↑</button>
 
 <div id="orgModal" class="modal-bg" onclick="if(event.target===this) closeOrgModal()">
   <div class="modal-box">
@@ -2064,11 +2091,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     applyReadMarks();
     renderCalendar();
   }});
-  let currentPage = 1;
+
+  // ==========================================
+  // 모바일/태블릿: ↓ 이어보기 + 빠른 번호 점프(1 2 3...) + ↑ 맨 위로
+  // ==========================================
   const PAGE_SIZE = 10;
+  let rangeStartPage = 1;
+  let rangeEndPage = 1;
 
   function applyFilter(resetPage = true) {{
-    if (resetPage) currentPage = 1;
+    if (resetPage) {{
+      rangeStartPage = 1;
+      rangeEndPage = 1;
+    }}
     const q = document.getElementById('searchBox').value.trim().toLowerCase();
     const cat = document.getElementById('catFilter').value;
     const minAmt = parseFloat(document.getElementById('amtFilter').value || '0');
@@ -2099,13 +2134,15 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     }}
 
     const totalPages = Math.max(1, Math.ceil(matchedRows.length / PAGE_SIZE));
-    if (currentPage > totalPages) currentPage = totalPages;
-    if (currentPage < 1) currentPage = 1;
+    if (rangeStartPage > totalPages) rangeStartPage = totalPages;
+    if (rangeStartPage < 1) rangeStartPage = 1;
+    if (rangeEndPage > totalPages) rangeEndPage = totalPages;
+    if (rangeEndPage < rangeStartPage) rangeEndPage = rangeStartPage;
 
-    const start = (currentPage - 1) * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
+    const startIdx = (rangeStartPage - 1) * PAGE_SIZE;
+    const endIdx = rangeEndPage * PAGE_SIZE;
     matchedRows.forEach((tr, i) => {{
-      tr.style.display = (i >= start && i < end) ? '' : 'none';
+      tr.style.display = (i >= startIdx && i < endIdx) ? '' : 'none';
     }});
 
     if (!pager) {{
@@ -2113,48 +2150,54 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
       pager.className = 'pager';
       panel.appendChild(pager);
     }}
-    const cap = panel.querySelector('.current-tab-cap');
-    if (cap) cap.setAttribute('data-page', `${{currentPage}} / ${{totalPages}}`);
+
+    const remainCnt = Math.max(0, matchedRows.length - endIdx);
+    const loadMoreHtml = remainCnt > 0
+      ? `<button type="button" class="load-more-btn" onclick="loadMoreItems()">↓ 더 보기 (${{Math.min(PAGE_SIZE, remainCnt)}}건 추가 · 남은 ${{remainCnt}}건)</button>`
+      : '';
+
+    let numsHtml = '';
+    if (totalPages > 1) {{
+      for (let p = 1; p <= totalPages; p++) {{
+        const isAct = (p >= rangeStartPage && p <= rangeEndPage) ? 'active' : '';
+        numsHtml += `<button type="button" class="page-num-btn ${{isAct}}" onclick="jumpToPage(${{p}})">${{p}}</button>`;
+      }}
+      numsHtml = `<div class="page-nums">${{numsHtml}}</div>`;
+    }}
+
+    const shownFrom = matchedRows.length ? startIdx + 1 : 0;
+    const shownTo = Math.min(endIdx, matchedRows.length);
     pager.style.display = 'flex';
     pager.innerHTML = `
-      <button type="button" ${{currentPage <= 1 ? 'disabled' : ''}} onclick="changePage(-1)">◀ 이전</button>
-      <span>${{currentPage}} / ${{totalPages}} (${{matchedRows.length}}건)</span>
-      <button type="button" ${{currentPage >= totalPages ? 'disabled' : ''}} onclick="changePage(1)">다음 ▶</button>
+      ${{loadMoreHtml}}
+      ${{numsHtml}}
+      <div class="pager-info">${{shownFrom}}–${{shownTo}} / 총 ${{matchedRows.length}}건 (${{rangeStartPage === rangeEndPage ? rangeStartPage : rangeStartPage + '~' + rangeEndPage}} / ${{totalPages}}페이지)</div>
     `;
   }}
 
-let toastTimer = null;
-  function showPageToast(msg) {{
-    let el = document.getElementById('pageToast');
-    if (!el) {{
-      el = document.createElement('div');
-      el.id = 'pageToast';
-      el.className = 'page-toast';
-      document.body.appendChild(el);
-    }}
-    el.textContent = msg;
-    el.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1050);
-  }}
-
-  function changePage(delta) {{
-    const panel = document.querySelector('#view-g2b .panel.active');
-    const prevPage = currentPage;
-    currentPage += delta;
+  function loadMoreItems() {{
+    rangeEndPage += 1;
     applyFilter(false);
-    if (currentPage === prevPage || !panel) return;
-
-    const wrap = panel.querySelector('.table-wrap');
-    if (wrap) {{
-      wrap.classList.remove('turn-next', 'turn-prev');
-      void wrap.offsetWidth;
-      wrap.classList.add(delta >= 0 ? 'turn-next' : 'turn-prev');
-    }}
-
-    const pagerText = panel.querySelector('.pager span')?.textContent || `${{currentPage}}페이지`;
-    showPageToast(delta >= 0 ? `다음 페이지 · ${{pagerText}}` : `이전 페이지 · ${{pagerText}}`);
   }}
+
+  function jumpToPage(p) {{
+    rangeStartPage = p;
+    rangeEndPage = p;
+    applyFilter(false);
+    window.scrollTo({{ top: 0, behavior: 'auto' }});
+  }}
+
+  function updateScrollTopBtn() {{
+    const btn = document.getElementById('scrollTopBtn');
+    if (!btn) return;
+    if (window.scrollY > 360) {{
+      btn.classList.add('show');
+    }} else {{
+      btn.classList.remove('show');
+    }}
+  }}
+  window.addEventListener('scroll', updateScrollTopBtn, {{ passive: true }});
+
   function copyText(btn) {{
     const txt = btn.getAttribute('data-copy') || '';
     if (!txt) return;
