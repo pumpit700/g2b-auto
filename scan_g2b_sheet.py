@@ -1550,6 +1550,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     color: var(--text);
   }}
   table.card-table tbody td.card-title::before {{ display: none; }}
+  table.card-table tbody td[data-label="규격서첨부"] {{
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 5px;
+  }}
+  table.card-table tbody td[data-label="규격서첨부"]::before {{
+    margin-right: auto;
+  }}
   .pager {{
     display: flex;
     justify-content: center;
