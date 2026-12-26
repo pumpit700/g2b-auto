@@ -997,7 +997,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         if col in ("발주/수요기관", "발주기관", "수요기관"):
             org_s = str(v).strip()
             if org_s in org_history_map:
-                return f'{html.escape(org_s)}<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
+return f'{html.escape(org_s)}<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
             return html.escape(org_s)
         if col in ("마감일시", "의견등록마감일", "마감/발주시기"):
             base = html.escape(str(v))
@@ -1009,19 +1009,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             if ord_match and int(ord_match.group(1)) > 0:
                 return f'{html.escape(bid_no_s)} <span class="amend-badge">정정 {ord_match.group(1)}</span>'
             return html.escape(bid_no_s)
-if col == "규격서첨부":
-        urls = [str(row.get(k, "") or "").strip() for k in ("규격서링크1", "규격서링크2", "규격서링크3")]
-        urls = [u for u in urls if u.startswith("http")]
-        if not urls:
-            return "-"
-        if len(urls) == 1:
-            drive_url = upload_g2b_file_to_drive(urls[0], "규격서1.hwp")
-            return f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서1</a>'
-        links = []
-        for i, u in enumerate(urls):
-            drive_url = upload_g2b_file_to_drive(u, f"규격서{i+1}.hwp")
-            links.append(f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서{i+1}</a>')
-        return " ".join(links)
+        if col == "규격서첨부":
+            urls = [str(row.get(k, "") or "").strip() for k in ("규격서링크1", "규격서링크2", "규격서링크3")]
+            urls = [u for u in urls if u.startswith("http")]
+            if not urls:
+                return "-"
+            if len(urls) == 1:
+                drive_url = upload_g2b_file_to_drive(urls[0], "규격서1.hwp")
+                return f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서1</a>'
+            links = []
+            for i, u in enumerate(urls):
+                drive_url = upload_g2b_file_to_drive(u, f"규격서{i+1}.hwp")
+                links.append(f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서{i+1}</a>')
+            return " ".join(links)
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
