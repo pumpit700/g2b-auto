@@ -1595,6 +1595,41 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     .home-split, .home-sub-split, .cal-layout {{ grid-template-columns: 1fr; }}
     .cal-grid-table {{ height: auto; }}
   }}
+  .table-wrap.turn-next {{
+    animation: pageTurnNext 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }}
+  .table-wrap.turn-prev {{
+    animation: pageTurnPrev 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }}
+  @keyframes pageTurnNext {{
+    0% {{ opacity: 0.25; transform: translateX(28px) scale(0.99); }}
+    100% {{ opacity: 1; transform: translateX(0) scale(1); }}
+  }}
+  @keyframes pageTurnPrev {{
+    0% {{ opacity: 0.25; transform: translateX(-28px) scale(0.99); }}
+    100% {{ opacity: 1; transform: translateX(0) scale(1); }}
+  }}
+  .page-toast {{
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translate(-50%, 14px);
+    background: rgba(28, 28, 30, 0.92);
+    color: #fff;
+    padding: 8px 15px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    z-index: 300;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26);
+  }}
+  .page-toast.show {{
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }}
   @media (max-width: 1024px) {{
     header {{
       position: fixed;
@@ -2079,6 +2114,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
       pager.className = 'pager';
       panel.appendChild(pager);
     }}
+    const cap = panel.querySelector('.current-tab-cap');
+    if (cap) cap.setAttribute('data-page', `${{currentPage}} / ${{totalPages}}`);
     pager.style.display = 'flex';
     pager.innerHTML = `
       <button type="button" ${{currentPage <= 1 ? 'disabled' : ''}} onclick="changePage(-1)">◀ 이전</button>
@@ -2087,10 +2124,37 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     `;
   }}
 
+let toastTimer = null;
+  function showPageToast(msg) {{
+    let el = document.getElementById('pageToast');
+    if (!el) {{
+      el = document.createElement('div');
+      el.id = 'pageToast';
+      el.className = 'page-toast';
+      document.body.appendChild(el);
+    }}
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 1050);
+  }}
+
   function changePage(delta) {{
+    const panel = document.querySelector('#view-g2b .panel.active');
+    const prevPage = currentPage;
     currentPage += delta;
     applyFilter(false);
-    window.scrollTo({{ top: 0, behavior: 'smooth' }});
+    if (currentPage === prevPage || !panel) return;
+
+    const wrap = panel.querySelector('.table-wrap');
+    if (wrap) {{
+      wrap.classList.remove('turn-next', 'turn-prev');
+      void wrap.offsetWidth;
+      wrap.classList.add(delta >= 0 ? 'turn-next' : 'turn-prev');
+    }}
+
+    const pagerText = panel.querySelector('.pager span')?.textContent || `${{currentPage}}페이지`;
+    showPageToast(delta >= 0 ? `다음 페이지 · ${{pagerText}}` : `이전 페이지 · ${{pagerText}}`);
   }}
   function copyText(btn) {{
     const txt = btn.getAttribute('data-copy') || '';
