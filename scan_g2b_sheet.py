@@ -665,7 +665,7 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
         items = []
         for attempt in range(1, 4):
             try:
-                res = HTTP_SESSION.get(url, params=params, timeout=30)
+                res = HTTP_SESSION.get(url, params=params, timeout=(10, 45))
                 data = res.json()
                 header = data.get("response", {}).get("header", {})
                 if header.get("resultCode") != "00":
@@ -678,7 +678,7 @@ def fetch_g2b_api(base_url, api_path, category_name, extra_params=None, max_page
             except Exception as e:
                 print(f"   [{category_name}:{api_path}] {page}p 시도 {attempt}/3 실패: {e}")
                 if attempt < 3:
-                    time.sleep(2 * attempt)
+                    time.sleep(4 * attempt)
 
         if not success or not items:
             break
@@ -2165,7 +2165,7 @@ tasks = {
 }
 
 results_map = {}
-with ThreadPoolExecutor(max_workers=4) as executor:
+with ThreadPoolExecutor(max_workers=2) as executor:
     future_to_key = {executor.submit(fetch_g2b_api, *args): key for key, args in tasks.items()}
     for future in as_completed(future_to_key):
         key = future_to_key[future]
@@ -2203,7 +2203,7 @@ award_tasks = [
     (scs_base, "getScsbidListSttusFrgcpt", "외자"),
 ]
 raw_awards = []
-with ThreadPoolExecutor(max_workers=3) as executor:
+with ThreadPoolExecutor(max_workers=2) as executor:
     futs = [executor.submit(fetch_awards_1year, *args) for args in award_tasks]
     for fut in as_completed(futs):
         try:
