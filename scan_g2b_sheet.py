@@ -1015,12 +1015,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             if not urls:
                 return "-"
             if len(urls) == 1:
-                drive_url = upload_g2b_file_to_drive(urls[0], "규격서1.hwp")
-                return f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서1</a>'
+                return f'<a class="dl-btn" href="{html.escape(urls[0])}" target="_blank" rel="noopener">규격서1</a>'
             links = []
             for i, u in enumerate(urls):
-                drive_url = upload_g2b_file_to_drive(u, f"규격서{i+1}.hwp")
-                links.append(f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서{i+1}</a>')
+                links.append(f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>')
             return f'<div class="spec-links">{" ".join(links)}</div>'
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
