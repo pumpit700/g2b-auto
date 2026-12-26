@@ -1564,7 +1564,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
      <h1 id="pageTitle" onclick="openView('home')" title="클릭하면 홈으로 이동" style="cursor:pointer;">홈</h1>
     </div>
     <div class="header-right">
-        <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>평일 08:13~23:43 (30분 간격) / 주말 09:05~18:05 (1시간 간격)</div>    </div>
+        <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>갱신시간: 평일 08:13~23:43 (30분 간격) / 주말 09:05~18:05 (1시간 간격)</div>    </div>
   </header>
 
   <section id="view-home" class="view active">{home_html}</section>
