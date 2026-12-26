@@ -328,7 +328,7 @@ table.card-table tbody td.card-title {
      <h1 id="pageTitle" onclick="openView('home')" title="클릭하면 홈으로 이동" style="cursor:pointer;">홈</h1>
     </div>
     <div class="header-right">
-        <div class="meta">마지막 갱신: 2026-12-26 16:24 (KST)<br>갱신시간: 평일 08:13~23:43 (30분 간격) / 주말,공휴일 09:05~18:05 (1시간 간격)</div>    </div>
+        <div class="meta">마지막 갱신: 2026-12-26 16:28 (KST)<br>갱신시간: 평일 08:13~23:43 (30분 간격) / 주말,공휴일 09:05~18:05 (1시간 간격)</div>    </div>
   </header>
 
   <section id="view-home" class="view active">
@@ -852,15 +852,15 @@ o 기자재 사후관리</td><td class="ctr" data-label="나라장터상태">대
     const org = btn.getAttribute('data-org') || '-';
     const amt = btn.getAttribute('data-amt') || '알수없음';
     const dt = btn.getAttribute('data-dt') || '-';
-    const url = btn.getAttribute('data-url') || 'https://www.g2b.go.kr/';
-    const text = `[${title}]
+    const url = (btn.getAttribute('data-url') || 'https://www.g2b.go.kr').replace(/\/$/, '');
+      const text = `[ ${title} ]
 - 사업분야: ${cat}
 - 수요기관: ${org}
 - 배정예산: ${amt}
 - 마감/일정: ${dt}
 - 링크: ${url}`;
-    if (navigator.share) {
-      navigator.share({ title: title, text: text, url: url }).catch(() => {});
+      if (navigator.share) {
+        navigator.share({ title: title, text: text }).catch(() => {});
     } else {
       navigator.clipboard.writeText(text).then(() => {
         const orig = btn.textContent;
