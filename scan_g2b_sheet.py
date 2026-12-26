@@ -1833,10 +1833,10 @@ table.card-table tbody td.card-title {{
     const org = btn.getAttribute('data-org') || '-';
     const amt = btn.getAttribute('data-amt') || '알수없음';
     const dt = btn.getAttribute('data-dt') || '-';
-    const url = btn.getAttribute('data-url') || 'https://www.g2b.go.kr/';
-    const text = `[${{title}}]\n- 사업분야: ${{cat}}\n- 수요기관: ${{org}}\n- 배정예산: ${{amt}}\n- 마감/일정: ${{dt}}\n- 링크: ${{url}}`;
-    if (navigator.share) {{
-      navigator.share({{ title: title, text: text, url: url }}).catch(() => {{}});
+    const url = (btn.getAttribute('data-url') || 'https://www.g2b.go.kr').replace(/\/$/, '');
+      const text = `[ ${{title}} ]\n- 사업분야: ${{cat}}\n- 수요기관: ${{org}}\n- 배정예산: ${{amt}}\n- 마감/일정: ${{dt}}\n- 링크: ${{url}}`;
+      if (navigator.share) {{
+        navigator.share({{ title: title, text: text }}).catch(() => {{}});
     }} else {{
       navigator.clipboard.writeText(text).then(() => {{
         const orig = btn.textContent;
