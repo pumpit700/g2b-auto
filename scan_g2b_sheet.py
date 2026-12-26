@@ -1230,8 +1230,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
                     )
                     continue
                 is_title = c in TITLE_COLS
-                cls = "card-title" if is_title else ("num" if any(k in c for k in MONEY_KEYS) and "변화" not in c else ("ctr" if (c in ("찜", "진행상태", "현재단계", "전환여부", "예산변화", "규격서첨부") or "링크" in c or any(k in c for k in CENTER_KEYS)) else ""))
-                val_to_fmt = "" if c == "규격서첨부" else row[c]
+                cls = "card-title" if is_title else ("num" if any(k in c for k in MONEY_KEYS) and "변화" not in c else ("ctr" if (c in ("찜", "진행상태", "현재단계", "전환여부", "예산변화") or "링크" in c or any(k in c for k in CENTER_KEYS)) else ""))                val_to_fmt = "" if c == "규격서첨부" else row[c]
                 tds.append(f'<td class="{cls}" data-label="{html.escape(c, quote=True)}">{fmt_cell(tab_name, row, c, val_to_fmt)}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
             amt_attr = get_row_amount(row)
