@@ -1810,16 +1810,17 @@ table.card-table tbody td.card-title {{
         <div class="org-detail-item">
           <div><strong>${{d.company}}</strong> <span class="muted">(${{d.date}})</span></div>
           <div>${{d.title}}</div>
-          <div class="muted">낙찰가격: <strong>${{d.amt}}</strong> · 투찰률: <strong>${{d.rate}}</strong></div>
+<div class="muted">낙찰금액: <strong>${{d.amt}} 원</strong> · 낙찰률: <strong>${{d.rate}}</strong></div>
         </div>
       `).join('');
+      const cleanPeriod = (info.period || '').split('(')[0].trim();
       document.getElementById('orgModalBody').innerHTML = `
         <div class="org-stat-box">
-          <div><strong>수집된 개찰일 범위:</strong> ${{info.period}}</div>
-          <div><strong>수집 낙찰 건수:</strong> ${{info.count}}건</div>
-          <div><strong>평균 투찰률:</strong> ${{info.avg_rate ? info.avg_rate + '%' : '알수없음'}} <span class="muted">(예정가격 대비 낙찰금액 비율 평균)</span></div>
+          <div><strong>조회 기간:</strong> 최근 1년 (${{cleanPeriod}})</div>
+          <div><strong>최근 1년 낙찰 건수:</strong> ${{info.count}}건</div>
+          <div><strong>평균 낙찰률:</strong> ${{info.avg_rate ? info.avg_rate + '%' : '알수없음'}} <span class="muted">(예정가격 대비 실제 낙찰금액 비율)</span></div>
         </div>
-<div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">전체 낙찰 내역 (${{info.details.length}}건)</div>
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">낙찰 상세 내역 (${{info.details.length}}건)</div>
         <div style="max-height:46vh; overflow-y:auto; padding-right:6px;">${{itemsHtml || '<div class="muted">알수없음</div>'}}</div>
       `;
     }}
