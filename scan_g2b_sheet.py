@@ -1539,17 +1539,25 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     color: var(--muted);
     margin-right: 8px;
   }}
-  table.card-table tbody td.card-title {{
-    display: block;
+table.card-table tbody td.card-title {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
     text-align: left !important;
-    font-size: 13px;
+    font-size: 14.5px;
     font-weight: 700;
-    padding: 4px 2px;
+    line-height: 1.35;
+    padding: 5px 2px 6px 2px;
     margin: 2px 0 4px 0;
     border-bottom: 1px solid var(--border-light);
     color: var(--text);
   }}
   table.card-table tbody td.card-title::before {{ display: none; }}
+  table.card-table tbody td.card-title button {{
+    flex-shrink: 0;
+    margin-top: 1px;
+  }}
   table.card-table tbody td[data-label="규격서첨부"] {{
     justify-content: flex-end;
     flex-wrap: wrap;
