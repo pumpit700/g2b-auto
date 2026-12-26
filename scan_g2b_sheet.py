@@ -1021,7 +1021,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             for i, u in enumerate(urls):
                 drive_url = upload_g2b_file_to_drive(u, f"규격서{i+1}.hwp")
                 links.append(f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서{i+1}</a>')
-            return " ".join(links)
+            return f'<div class="spec-links">{" ".join(links)}</div>'
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
@@ -1528,10 +1528,10 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .st-hold {{ background: var(--seg-bg); color: var(--text-sub); }}
   .st-drop {{ background: var(--seg-bg); color: var(--muted); }}
   .dl-btn {{ display: inline-block; padding: 5px 10px; background: var(--primary); color: #fff !important; text-decoration: none; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }}
-  .empty {{ text-align: center; padding: 36px; color: var(--muted); }}
-  .info-card {{ margin: 16px 22px; padding: 22px; background: var(--card); border-radius: 18px; line-height: 1.65; box-shadow: var(--shadow); }}
-  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; padding: 14px 22px; }}
-  .kpi-card {{ background: var(--card); border-radius: 16px; padding: 16px; box-shadow: var(--shadow); border-left: 4px solid var(--muted); }}
+  .spec-links {{ display: flex; gap: 4px; flex-wrap: nowrap; white-space: nowrap; align-items: center; justify-content: center; }}
+    @media (max-width: 900px) {{
+      .spec-links {{ justify-content: flex-end; flex-wrap: wrap; }}
+    }}
   .kpi-card.indigo {{ border-left-color: var(--indigo); }}
   .kpi-card.blue {{ border-left-color: var(--primary); }}
   .kpi-card.green {{ border-left-color: var(--green); }}
