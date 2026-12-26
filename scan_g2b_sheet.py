@@ -1496,10 +1496,21 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     .cal-grid-table {{ height: auto; }}
   }}
   @media (max-width: 1024px) {{
-    header {{ padding: 12px 14px; gap: 8px; }}
+    header {{
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 60;
+      padding: 10px 14px;
+      gap: 4px;
+    }}
+    .main {{
+      padding-top: var(--header-h, 86px);
+    }}
     header h1 {{ font-size: 18px; }}
     .header-right {{ width: 100%; justify-content: flex-start; }}
-    header .meta {{ font-size: 10.5px; text-align: left; }}
+    header .meta {{ font-size: 10px; line-height: 1.25; text-align: left; }}
     .home-search-bar {{ padding: 12px 14px 0; }}
     .kpi-grid {{ padding: 12px 14px; grid-template-columns: 1fr 1fr; gap: 8px; }}
     .kpi-card {{ padding: 13px; }}
@@ -1976,6 +1987,13 @@ function changePage(delta) {{
     }});
     rows.forEach(r => tbody.appendChild(r));
   }}
+  function syncHeaderOffset() {{
+    const hd = document.querySelector('header');
+    if (!hd) return;
+    document.documentElement.style.setProperty('--header-h', hd.offsetHeight + 'px');
+  }}
+  window.addEventListener('DOMContentLoaded', syncHeaderOffset);
+  window.addEventListener('resize', syncHeaderOffset);
 </script>
 </body>
 </html>'''
