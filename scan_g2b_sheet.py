@@ -1261,7 +1261,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             row_text_all = " ".join(str(row.get(c, "")) for c in hdrs).upper()
             kw_match = [k for k in (watch_keywords or []) if k.upper() in row_text_all]
             is_posted = "게시" in str(row.get("나라장터상태", ""))
-            tr_cls = ' class="hl-row"' if (is_posted or kw_match) else ""
+            tr_cls = ""
             tds = []
             for c in hdrs:
                 v = clean_val(row[c])
@@ -1274,8 +1274,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
                     cell_html = f'<a class="dl-btn" href="{html.escape(v)}" target="_blank" rel="noopener">바로가기</a>'
                 else:
                     cell_html = html.escape(str(v))
-                if c == hdrs[0] and kw_match:
-                    cell_html = f'<span class="new-badge" style="background:#34C759;">관심</span>{cell_html}'
+
                 tds.append(f'<td class="{cls}" data-label="{html.escape(c, quote=True)}">{cell_html}</td>')
             rows_s.append(f'<tr{tr_cls}>{"".join(tds)}</tr>')
         return f'''
