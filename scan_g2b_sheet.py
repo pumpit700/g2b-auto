@@ -1236,7 +1236,24 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     tab_panels = []
     HIDE_COLS = {"공고링크", "바로가기링크", "링크", "규격서링크1", "규격서링크2", "규격서링크3", "핵심키워드"}
     TITLE_COLS = {"사업명", "품명/사업명", "공고명"}
-    SHARE_TABS = {"1. 발주계획", "2. 사전규격", "3. 본규격"}
+    SHARE_TABS = {"3. 본규격"}
+    SHARE_NOTICE_MAP = {
+        "1. 발주계획": (
+            "warn",
+            "공유 제한(본공고 전용)",
+            "발주계획은 나라장터 공고 URL이 없어 직접 링크 공유가 불가합니다. <strong>3. 본규격(본공고)</strong>에서만 공유 가능합니다.",
+        ),
+        "2. 사전규격": (
+            "warn",
+            "공유 제한(본공고 전용)",
+            "사전규격은 개별 공고 상세 URL이 없어 공유가 제한됩니다. 규격서 링크를 이용하거나 <strong>3. 본규격(본공고)</strong>에서 공유하세요.",
+        ),
+        "3. 본규격": (
+            "ok",
+            "공유 가능",
+            "본공고 상세 URL이 포함되어 외부 공유가 가능합니다.",
+        ),
+    }
 
     for idx, (tab_name, df) in enumerate(tabs_dict.items()):
         active = "active" if idx == 0 else ""
@@ -1281,10 +1298,21 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             rows_html.append(f'<tr data-cat="{cat}" data-amt="{amt_attr}">{"".join(tds)}</tr>')
         body_html = "".join(rows_html) if rows_html else f'<tr><td colspan="{max(len(headers),1)}" class="empty">표시할 데이터가 없습니다.</td></tr>'
         banner = kw_banner_html if tab_name == "4. 관심키워드 사업" else ""
+        notice_info = SHARE_NOTICE_MAP.get(tab_name)
+        share_notice_html = ""
+        if notice_info:
+            n_cls, n_tag, n_msg = notice_info
+            share_notice_html = (
+                f'<div class="share-notice {n_cls}">'
+                f'<span class="share-notice-tag">{html.escape(n_tag)}</span>'
+                f'<span>{n_msg}</span>'
+                f'</div>'
+            )
         tab_panels.append(f'''
         <div class="panel {active}" id="panel-{idx}">
           {banner}
           <div class="current-tab-cap">현재 보기: <strong>{html.escape(tab_name)}</strong> (총 {len(df)}건)</div>
+          {share_notice_html}
           <div class="table-wrap">
             <table class="card-table">
               <thead><tr>{th_html}</tr></thead>
@@ -1526,6 +1554,43 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .org-detail-item:last-child {{ border-bottom: none; }}
   .muted {{ color: var(--muted); font-size: 12px; }}
 
+  .share-notice {{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    box-shadow: var(--shadow);
+  }}
+  .share-notice.warn {{
+    background: rgba(255, 149, 0, 0.14);
+    border: 1px solid rgba(255, 149, 0, 0.35);
+    color: var(--text);
+  }}
+  .share-notice.ok {{
+    background: rgba(52, 199, 89, 0.12);
+    border: 1px solid rgba(52, 199, 89, 0.32);
+    color: var(--text);
+  }}
+  .share-notice-tag {{
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+  }}
+  .share-notice.warn .share-notice-tag {{
+    background: var(--orange);
+    color: #fff;
+  }}
+  .share-notice.ok .share-notice-tag {{
+    background: var(--green);
+    color: #fff;
+  }}
+
   @media (max-width: 960px) {{
     .home-split, .home-sub-split, .cal-layout {{ grid-template-columns: 1fr; }}
     .cal-grid-table {{ height: auto; }}
@@ -1559,6 +1624,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     select {{ flex: 1; min-width: 0; font-size: 12px; padding: 7px 6px; }}
     input[type="search"] {{ width: 100%; font-size: 13px; padding: 8px 10px; }}
     .panel, .panel-pad, .cal-layout {{ padding: 10px 14px; }}
+    .share-notice {{ flex-wrap: wrap; font-size: 12px; padding: 9px 12px; }}
     .table-wrap {{ background: transparent; box-shadow: none; max-height: none; overflow: visible; }}
     table.card-table, table.card-table thead, table.card-table tbody, table.card-table th, table.card-table td, table.card-table tr {{ display: block; width: 100%; }}
     table.card-table thead {{ display: none; }}
