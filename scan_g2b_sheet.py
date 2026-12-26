@@ -11,6 +11,91 @@ from google.oauth2.service_account import Credentials
 import google.generativeai as genai
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import io
+import json
+import mimetypes
+from urllib.parse import unquote
+from google.oauth2 import service_account
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
+
+_GDRIVE_SERVICE = None
+_GDRIVE_CACHE = {}
+
+def get_gdrive_service():
+    global _GDRIVE_SERVICE
+    if _GDRIVE_SERVICE is not None:
+        return _GDRIVE_SERVICE
+    sa_json = os.environ.get("GCP_SA_KEY", "")
+    if not sa_json:
+        return None
+    creds = service_account.Credentials.from_service_account_info(
+        json.loads(sa_json),
+        scopes=["https://www.googleapis.com/auth/drive"],
+    )
+    _GDRIVE_SERVICE = build("drive", "v3", credentials=creds, cache_discovery=False)
+    return _GDRIVE_SERVICE
+
+def upload_g2b_file_to_drive(url: str, fallback_name: str = "규격서.hwp") -> str:
+    folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
+    if not folder_id or not url or not url.startswith("http"):
+        return url
+    if url in _GDRIVE_CACHE:
+        return _GDRIVE_CACHE[url]
+
+    try:
+        service = get_gdrive_service()
+        if not service:
+            return url
+
+        res = requests.get(url, timeout=20, verify=False)
+        res.raise_for_status()
+
+        filename = fallback_name
+        cd = res.headers.get("Content-Disposition", "")
+        if "filename*=" in cd:
+            filename = unquote(cd.split("filename*=")[-1].split("''")[-1].strip().strip('"'))
+        elif "filename=" in cd:
+            raw_name = cd.split("filename=")[-1].split(";")[0].strip().strip('"')
+            try:
+                filename = raw_name.encode("latin-1").decode("utf-8")
+            except Exception:
+                filename = unquote(raw_name)
+
+        safe_name = filename.replace("'", "\\'")
+        existing = service.files().list(
+            q=f"name = '{safe_name}' and '{folder_id}' in parents and trashed = false",
+            fields="files(id, webViewLink)",
+            pageSize=1,
+        ).execute().get("files", [])
+        if existing:
+            link = existing[0]["webViewLink"]
+            _GDRIVE_CACHE[url] = link
+            return link
+
+        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        media = MediaIoBaseUpload(io.BytesIO(res.content), mimetype=mime_type, resumable=False)
+        meta = {"name": filename, "parents": [folder_id]}
+
+        created = service.files().create(
+            body=meta,
+            media_body=media,
+            fields="id, webViewLink",
+        ).execute()
+
+        file_id = created["id"]
+        service.permissions().create(
+            fileId=file_id,
+            body={"type": "anyone", "role": "reader"},
+        ).execute()
+
+        link = created["webViewLink"]
+        _GDRIVE_CACHE[url] = link
+        return link
+    except Exception as e:
+        print(f"[GDrive Upload Fallback] {url} -> {e}")
+        return url
+
 # ==========================================
 # [환경변수] GitHub Secrets에서 자동 로드
 # ==========================================
@@ -924,14 +1009,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             if ord_match and int(ord_match.group(1)) > 0:
                 return f'{html.escape(bid_no_s)} <span class="amend-badge">정정 {ord_match.group(1)}</span>'
             return html.escape(bid_no_s)
-        if col == "규격서첨부":
-            urls = [str(row.get(k, "") or "").strip() for k in ("규격서링크1", "규격서링크2", "규격서링크3")]
-            urls = [u for u in urls if u.startswith("http")]
-            if not urls:
-                return "-"
-            if len(urls) == 1:
-                return f'<a class="dl-btn" href="{html.escape(urls[0])}" target="_blank" rel="noopener">규격서1</a>'
-            return " ".join(f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>' for i, u in enumerate(urls))
+if col == "규격서첨부":
+        urls = [str(row.get(k, "") or "").strip() for k in ("규격서링크1", "규격서링크2", "규격서링크3")]
+        urls = [u for u in urls if u.startswith("http")]
+        if not urls:
+            return "-"
+        if len(urls) == 1:
+            drive_url = upload_g2b_file_to_drive(urls[0], "규격서1.hwp")
+            return f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서1</a>'
+        links = []
+        for i, u in enumerate(urls):
+            drive_url = upload_g2b_file_to_drive(u, f"규격서{i+1}.hwp")
+            links.append(f'<a class="dl-btn" href="{html.escape(drive_url)}" target="_blank" rel="noopener">규격서{i+1}</a>')
+        return " ".join(links)
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
