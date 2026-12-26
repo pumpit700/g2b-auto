@@ -533,12 +533,97 @@ def load_and_style_exclude_keywords(sh):
     return [r["제외키워드"] for r in rows_data if r["제외키워드"]]
 
 
+# 찜한공고에 필요한 원본 정보와 링크를 읽습니다.
+def read_favorite_rows(sh, ws):
+    rows = ws.get_all_records()
+    if not rows:
+        return rows
+    headers = list(rows[0].keys())
+    link_cols = [i for i, h in enumerate(headers, start=1) if "링크" in h]
+    if not link_cols:
+        return rows
+    # 기존 시트는 링크 주소 대신 "규격서 다운로드" 등의 글자를 저장합니다.
+    # 실제 링크가 필요한 경우에만 구글 시트의 링크 정보를 읽습니다.
+    needs_metadata = any(
+        str(row.get(headers[i - 1], "") or "").strip()
+        and not str(row.get(headers[i - 1], "") or "").strip().startswith(("https://", "http://"))
+        for row in rows for i in link_cols
+    )
+    if not needs_metadata:
+        return rows
+    title = ws.title.replace("'", "''")
+    ranges = [f"'{title}'!{gspread.utils.rowcol_to_a1(2, i)}:{gspread.utils.rowcol_to_a1(len(rows) + 1, i)}" for i in link_cols]
+    metadata = sh.fetch_sheet_metadata(params={
+        "ranges": ranges,
+        "includeGridData": "true",
+        "fields": "sheets(data(startRow,startColumn,rowData(values(hyperlink,userEnteredFormat(textFormat(link)),textFormatRuns(format(link))))))"
+    })
+    for sheet in metadata.get("sheets", []):
+        for grid in sheet.get("data", []):
+            for ri, row_data in enumerate(grid.get("rowData", [])):
+                idx = grid.get("startRow", 0) + ri - 1
+                for ci, cell in enumerate(row_data.get("values", [])):
+                    col = grid.get("startColumn", 0) + ci
+                    url = cell.get("hyperlink") or cell.get("userEnteredFormat", {}).get("textFormat", {}).get("link", {}).get("uri", "")
+                    if not url:
+                        url = next((run.get("format", {}).get("link", {}).get("uri", "") for run in cell.get("textFormatRuns", []) if run.get("format", {}).get("link", {}).get("uri")), "")
+                    if str(url).startswith(("https://", "http://")) and 0 <= idx < len(rows) and 0 <= col < len(headers):
+                        rows[idx][headers[col]] = url
+    return rows
+
+
+def favorite_source_data(rd, sname):
+    def pick(*keys):
+        for k in keys:
+            v = rd.get(k, "")
+            if v is not None and not pd.isna(v) and str(v).strip():
+                return v
+        return ""
+
+    def url(*keys):
+        v = str(pick(*keys)).strip()
+        return v if v.startswith(("https://", "http://")) else ""
+
+    return {
+        "원본시트": sname,
+        "사업분야": pick("사업분야"),
+        "세부분류": pick("세부분류"),
+        "업무구분": pick("업무구분"),
+        "공고/등록번호": str(pick("공고번호", "사전규격등록번호", "발주계획번호", "공고/등록번호")).strip(),
+        "사업명": str(pick("공고명", "품명/사업명", "사업명")).strip(),
+        "핵심키워드": pick("핵심키워드"),
+        "발주/수요기관": str(pick("발주/수요기관", "발주기관", "수요기관")).strip(),
+        "담당자": pick("담당자") if sname == "1. 발주계획" else "",
+        "예산/추정가격": pick("추정가격", "배정예산액", "예산금액", "예산/추정가격"),
+        "등록일시": str(pick("공고일시", "규격공개일시", "진행일자", "등록일시")).strip(),
+        "마감/발주시기": str(pick("마감일시", "의견등록마감일", "발주시기", "마감/발주시기")).strip(),
+        "규격서링크1": url("규격서링크1"),
+        "규격서링크2": url("규격서링크2"),
+        "규격서링크3": url("규격서링크3"),
+        "링크": url("공고링크", "링크"),
+        "고유키": extract_key_from_row(rd),
+    }
+
+
+def merge_favorite_source(record, source):
+    # 원본 데이터가 일시적으로 누락되어도 이전에 확보한 값을 지우지 않습니다.
+    for k, v in source.items():
+        if k == "담당자":
+            record[k] = v
+        elif v != "" or k not in record:
+            record[k] = v
+
+
 def load_and_sync_favorites_gsheet(sh):
     fav_records = []
     unstarred_in_fav = set()
     try:
         ws_fav = sh.worksheet("5. 찜한공고")
-        existing_rows = ws_fav.get_all_records()
+    except gspread.WorksheetNotFound:
+        ws_fav = None
+    if ws_fav is not None:
+        # 기존 찜 시트를 읽지 못하면 중단: 빈 데이터로 덮어쓰지 않습니다.
+        existing_rows = read_favorite_rows(sh, ws_fav)
         for r in existing_rows:
             if not (r.get("사업명") or r.get("공고/등록번호")):
                 continue
@@ -550,24 +635,24 @@ def load_and_sync_favorites_gsheet(sh):
                 continue
             r["고유키"] = key
             r.setdefault("진행상태", "")
-            r.setdefault("담당자", "")
-            r.setdefault("소싱처", "")
-            r.setdefault("내부메모", "")
+            # 이전 버전의 담당자는 내부 관리용이므로 원본에서 확인된 값만 복원합니다.
+            if "소싱처" in r or "내부메모" in r or r.get("원본시트") != "1. 발주계획":
+                r["담당자"] = ""
+            r.pop("소싱처", None)
+            r.pop("내부메모", None)
             fav_records.append(r)
-    except Exception:
-        pass
 
     checked_keys = set()
     unchecked_keys = set()
     newly_added = 0
-    existing_keys = {str(r.get("고유키", "")) for r in fav_records if r.get("고유키")}
+    existing_by_key = {str(r.get("고유키", "")): r for r in fav_records if r.get("고유키")}
 
     for sname in ("1. 발주계획", "2. 사전규격", "3. 본규격"):
         try:
             ws = sh.worksheet(sname)
-            rows = ws.get_all_records()
-        except Exception:
+        except gspread.WorksheetNotFound:
             continue
+        rows = read_favorite_rows(sh, ws)
         for rd in rows:
             key = extract_key_from_row(rd)
             if not key:
@@ -576,28 +661,14 @@ def load_and_sync_favorites_gsheet(sh):
                 if key in unstarred_in_fav:
                     continue
                 checked_keys.add(key)
-                if key not in existing_keys:
-                    existing_keys.add(key)
-                    fav_records.append({
-                        "찜": "★",
-                        "진행상태": "확인중",
-                        "담당자": "",
-                        "소싱처": "",
-                        "내부메모": "",
-                        "찜한일시": today.strftime("%Y-%m-%d %H:%M"),
-                        "원본시트": sname,
-                        "사업분야": str(rd.get("사업분야", "") or ""),
-                        "업무구분": str(rd.get("업무구분", "") or ""),
-                        "공고/등록번호": str(rd.get("공고번호") or rd.get("사전규격등록번호") or rd.get("발주계획번호") or "").strip(),
-                        "사업명": str(rd.get("공고명") or rd.get("품명/사업명") or rd.get("사업명") or "").strip(),
-                        "발주/수요기관": str(rd.get("발주/수요기관") or rd.get("발주기관") or rd.get("수요기관") or "").strip(),
-                        "예산/추정가격": rd.get("추정가격") or rd.get("배정예산액") or rd.get("예산금액") or "",
-                        "등록일시": str(rd.get("공고일시") or rd.get("규격공개일시") or rd.get("진행일자") or "").strip(),
-                        "마감/발주시기": str(rd.get("마감일시") or rd.get("의견등록마감일") or rd.get("발주시기") or "").strip(),
-                        "링크": str(rd.get("공고링크") or "").strip(),
-                        "고유키": key,
-                    })
+                source = favorite_source_data(rd, sname)
+                if key not in existing_by_key:
+                    record = {"찜": "★", "진행상태": "확인중", "찜한일시": today.strftime("%Y-%m-%d %H:%M"), **source}
+                    fav_records.append(record)
+                    existing_by_key[key] = record
                     newly_added += 1
+                else:
+                    merge_favorite_source(existing_by_key[key], source)
             else:
                 unchecked_keys.add(key)
 
@@ -622,9 +693,9 @@ def load_and_sync_favorites_gsheet(sh):
             prev_rank = stage_rank(prev.get("원본시트", ""))
             prev_dt = str(prev.get("등록일시", "") or "")
             if (cur_rank > prev_rank) or (cur_rank == prev_rank and cur_dt > prev_dt):
-                for keep_col in ("진행상태", "담당자", "소싱처", "내부메모"):
-                    if not str(r.get(keep_col, "")).strip() and str(prev.get(keep_col, "")).strip():
-                        r[keep_col] = prev[keep_col]
+                # 기존에 관리 중인 진행상태를 기본값으로 덮지 않습니다.
+                if str(prev.get("진행상태", "")).strip() and str(r.get("진행상태", "")).strip() in ("", "확인중"):
+                    r["진행상태"] = prev["진행상태"]
                 dedup_by_title[t_key] = r
 
     merged_favs = list(dedup_by_title.values()) + no_title_records
@@ -637,6 +708,20 @@ def load_and_sync_favorites_gsheet(sh):
     }
     print(f"   -> 찜한 공고 양방향 동기화 완료 (총 {len(df_fav)}건 / 신규 {newly_added}건 / 해제 {removed_cnt}건)")
     return df_fav, fav_keys, fav_title_keys
+
+
+def refresh_favorite_details(df_favorites, sources):
+    # 당일 API 수집 결과에 같은 공고가 있으면 새 정보를 즉시 반영합니다.
+    if df_favorites.empty:
+        return df_favorites
+    index = {(name, extract_key_from_row(row)): row for name, rows in sources for row in rows if extract_key_from_row(row)}
+    records = df_favorites.fillna("").to_dict("records")
+    for record in records:
+        sname = record.get("원본시트", "")
+        rd = index.get((sname, record.get("고유키", "")))
+        if rd is not None:
+            merge_favorite_source(record, favorite_source_data(rd, sname))
+    return pd.DataFrame(records)
 
 
 # ==========================================
@@ -962,7 +1047,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             base = f'<span class="date-val">{html.escape(str(v))}</span>'
             badge = dday_badge_html(v)
             return f'{base} {badge}' if badge else base
-        if col == "공고번호":
+        if col == "공고번호" or (col == "공고/등록번호" and tab_name == "5. 찜한공고" and row.get("원본시트") == "3. 본규격"):
             bid_no_s = str(v).strip()
             ord_match = re.search(r"-(\d{2})$", bid_no_s)
             if ord_match and int(ord_match.group(1)) > 0:
@@ -980,7 +1065,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             row_id = html.escape(str(extract_key_from_row(row) or title_str), quote=True)
             new_badge = '<span class="new-badge">NEW</span>' if is_row_new(row) else ""
             kw_html = ""
-            if tab_name in ("1. 발주계획", "2. 사전규격"):
+            if tab_name in ("1. 발주계획", "2. 사전규격") or (tab_name == "5. 찜한공고" and row.get("원본시트") in ("1. 발주계획", "2. 사전규격")):
                 escaped_js = html.escape(title_str, quote=True)
                 return f'{new_badge}<span class="read-target" data-rid="{row_id}">{html.escape(title_str)}</span><button type="button" class="copy-btn" data-copy="{escaped_js}" onclick="copyText(this)">복사</button>{kw_html}'
             url = resolve_direct_bid_link(row)
@@ -1143,8 +1228,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     weekly_lines = [f"[주간 활동 현황 - {today.strftime('%Y-%m-%d')}]", "", "1. 찜한 공고 진행 현황"]
     if not df_fav_tmp.empty:
         for _, r in df_fav_tmp.head(10).iterrows():
-            memo_s = f" / 메모: {r.get('내부메모', '')}" if str(r.get("내부메모", "")).strip() else ""
-            weekly_lines.append(f"- [{r.get('진행상태', '확인중')}] {r.get('사업명', '')} ({r.get('발주/수요기관', '')}){memo_s}")
+            weekly_lines.append(f"- [{r.get('진행상태', '확인중')}] {r.get('사업명', '')} ({r.get('발주/수요기관', '')})")
     else:
         weekly_lines.append("- 등록된 찜한 공고 없음")
     weekly_lines.extend(["", "2. 주요 관심키워드 사업 (발주·사전)"])
@@ -1165,7 +1249,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
                     "title": str(r.get("사업명", "")),
                     "org": str(r.get("발주/수요기관", "")),
                     "status": str(r.get("진행상태", "") or "확인중"),
-                    "memo": str(r.get("내부메모", "") or ""),
                 })
     cal_events_json = json.dumps(cal_events_list, ensure_ascii=False)
 
@@ -1262,7 +1345,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         headers = [c for c in df.columns if c not in HIDE_COLS]
         if any(k in df.columns for k in ("규격서링크1", "규격서링크2", "규격서링크3")) and "규격서첨부" not in headers:
             headers.append("규격서첨부")
-        if tab_name in SHARE_TABS:
+        if tab_name in SHARE_TABS or tab_name == "5. 찜한공고":
             headers.append("공유")
 
         th_html = "".join(f'<th class="sortable" onclick="sortTable(this, {ci})">{html.escape(c)}</th>' for ci, c in enumerate(headers))
@@ -1271,11 +1354,14 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             tds = []
             for c in headers:
                 if c == "공유":
+                    if tab_name == "5. 찜한공고" and (row.get("원본시트") != "3. 본규격" or not resolve_direct_bid_link(row)):
+                        tds.append('<td class="ctr" data-label="공유">-</td>')
+                        continue
                     s_title = str(row.get("공고명") or row.get("품명/사업명") or row.get("사업명") or "")
                     s_cat = str(row.get("사업분야") or "")
                     s_org = str(row.get("발주/수요기관") or row.get("발주기관") or row.get("수요기관") or "")
                     s_amt = format_amt_kr(get_row_amount(row))
-                    s_dt = str(row.get("마감일시") or row.get("의견등록마감일") or row.get("발주시기") or "-")
+                    s_dt = str(row.get("마감일시") or row.get("의견등록마감일") or row.get("발주시기") or row.get("마감/발주시기") or "-")
                     s_url = resolve_direct_bid_link(row) or "https://www.g2b.go.kr/"
                     tds.append(
                         f'<td class="ctr" data-label="공유">'
@@ -1292,6 +1378,8 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
                 is_title = c in TITLE_COLS
                 cls = "card-title" if is_title else ("num" if any(k in c for k in MONEY_KEYS) and "변화" not in c else ("ctr" if (c in ("찜", "진행상태", "현재단계", "전환여부", "예산변화") or "링크" in c or any(k in c for k in CENTER_KEYS)) else ""))
                 val_to_fmt = "" if c == "규격서첨부" else row[c]
+                if tab_name == "5. 찜한공고" and c in ("담당자", "세부분류") and not str(clean_val(val_to_fmt)).strip():
+                    val_to_fmt = "-"
                 tds.append(f'<td class="{cls}" data-label="{html.escape(c, quote=True)}">{fmt_cell(tab_name, row, c, val_to_fmt)}</td>')
             cat = html.escape(str(row.get("사업분야", ""))) if "사업분야" in df.columns else ""
             amt_attr = get_row_amount(row)
@@ -1763,7 +1851,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     .load-more-btn:active {{
       transform: scale(0.98);
     }}
-
     .pager-info {{
       font-size: 11.5px;
       color: var(--muted);
@@ -1855,9 +1942,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   <section id="view-ext" class="view">{ext_section_html}</section>
   <section id="view-stats" class="view">{stats_html}</section>
   <section id="view-admin" class="view">
-    <div class="info-card"><h2 style="margin-top:0;">관리자 메뉴</h2><p style="margin-bottom:0;">본인 구글 / GitHub 계정 로그인 상태에서만 수정·실행 가능합니다. (내부메모·담당자·소싱처는 <strong>5. 찜한공고</strong> 시트에서 입력하세요.)</p></div>
+    <div class="info-card"><h2 style="margin-top:0;">관리자 메뉴</h2><p style="margin-bottom:0;">본인 구글 / GitHub 계정 로그인 상태에서만 수정·실행 가능합니다. (진행상태는 <strong>5. 찜한공고</strong> 시트에서 변경하세요.)</p></div>
     <div class="admin-grid">
-      <div class="admin-card"><h3>1. 나라장터 관리자</h3><p>시트에서 찜 체크박스, 별표 해제, 내부메모, 관심/제외키워드를 관리합니다.</p>{sheet_admin_btn}</div>
+      <div class="admin-card"><h3>1. 나라장터 관리자</h3><p>시트에서 찜 체크박스, 별표 해제, 진행상태, 관심/제외키워드를 관리합니다.</p>{sheet_admin_btn}</div>
       <div class="admin-card"><h3>2. 나라장터 강제 갱신</h3><p>즉시 수동 실행합니다.</p><a class="admin-btn amber" href="{html.escape(g2b_run_url)}" target="_blank" rel="noopener">나라장터 강제 갱신</a></div>
       <div class="admin-card"><h3>3. 코이카 강제 갱신</h3><p>즉시 수동 실행합니다.</p><a class="admin-btn green" href="{html.escape(koica_run_url)}" target="_blank" rel="noopener">코이카 강제 갱신</a></div>
     </div>
@@ -1927,7 +2014,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         <div class="cal-side-item">
           <div style="font-size:11.5px;color:var(--primary);font-weight:700;">${{e.date}} · [${{e.status}}]</div>
           <div style="font-size:13px;font-weight:700;margin:2px 0;">${{e.title}}</div>
-          <div class="muted">${{e.org}}${{e.memo ? ' · 메모: ' + e.memo : ''}}</div>
+          <div class="muted">${{e.org}}</div>
         </div>
       `).join('');
     }}
@@ -2069,7 +2156,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   }});
 
   // ==========================================
-  // 모바일/태블릿: ↓ 이어보기 + 빠른 번호 점프(1 2 3...) + ↑ 맨 위로
+  // 모바일/태블릿: ↓ 이어보기 + ↑ 맨 위로
   // ==========================================
   const PAGE_SIZE = 10;
   let rangeStartPage = 1;
@@ -2131,6 +2218,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     const loadMoreHtml = remainCnt > 0
       ? `<button type="button" class="load-more-btn" onclick="loadMoreItems()">↓ 더 보기 (${{Math.min(PAGE_SIZE, remainCnt)}}건 추가 · 남은 ${{remainCnt}}건)</button>`
       : '';
+
     const shownFrom = matchedRows.length ? startIdx + 1 : 0;
     const shownTo = Math.min(endIdx, matchedRows.length);
     pager.style.display = 'flex';
@@ -2138,7 +2226,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
       ${{loadMoreHtml}}
       <div class="pager-info">${{shownFrom}}–${{shownTo}} / 총 ${{matchedRows.length}}건</div>
     `;
-
   }}
 
   function loadMoreItems() {{
@@ -2546,19 +2633,23 @@ if not df_awards.empty and "공고번호" in df_awards.columns:
 print("3. 구글 시트(1~6번 + 관심/제외키워드) 업데이트 및 정렬 중...")
 
 TRACK_COLS = ["매칭키워드", "현재단계", "전환여부", "예산변화", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감일시", "바로가기링크"]
-FAV_COLS = ["찜", "진행상태", "담당자", "소싱처", "내부메모", "찜한일시", "원본시트", "사업분야", "업무구분", "공고/등록번호", "사업명", "발주/수요기관", "예산/추정가격", "등록일시", "마감/발주시기", "링크"]
+FAV_COLS = ["찜", "진행상태", "사업분야", "세부분류", "업무구분", "공고/등록번호", "사업명", "핵심키워드", "발주/수요기관", "담당자", "예산/추정가격", "등록일시", "마감/발주시기", "규격서링크1", "규격서링크2", "규격서링크3", "찜한일시", "원본시트", "링크"]
 
 df_plan_out = pd.DataFrame(plan_results) if plan_results else pd.DataFrame()
 df_pre_out = pd.DataFrame(prespec_results) if prespec_results else pd.DataFrame()
 df_bid_out = pd.DataFrame(bid_results) if bid_results else pd.DataFrame()
 df_track_out = pd.DataFrame(tracking_results) if tracking_results else pd.DataFrame(columns=TRACK_COLS)
 
+df_favorites = refresh_favorite_details(df_favorites, (
+    ("1. 발주계획", plan_results), ("2. 사전규격", prespec_results), ("3. 본규격", bid_results),
+))
+
 if not df_favorites.empty:
     df_fav_out = df_favorites.drop(columns=["고유키"], errors="ignore")
     for c in FAV_COLS:
         if c not in df_fav_out.columns:
             df_fav_out[c] = ""
-    df_fav_out = df_fav_out[FAV_COLS]
+    df_fav_out = df_fav_out[FAV_COLS].fillna("")
 else:
     df_fav_out = pd.DataFrame(columns=FAV_COLS)
 
