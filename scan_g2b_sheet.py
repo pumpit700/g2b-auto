@@ -11,90 +11,7 @@ from google.oauth2.service_account import Credentials
 import google.generativeai as genai
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import io
-import json
-import mimetypes
-from urllib.parse import unquote
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
 
-_GDRIVE_SERVICE = None
-_GDRIVE_CACHE = {}
-
-def get_gdrive_service():
-    global _GDRIVE_SERVICE
-    if _GDRIVE_SERVICE is not None:
-        return _GDRIVE_SERVICE
-    sa_json = os.environ.get("GCP_SA_KEY", "")
-    if not sa_json:
-        return None
-    creds = service_account.Credentials.from_service_account_info(
-        json.loads(sa_json),
-        scopes=["https://www.googleapis.com/auth/drive"],
-    )
-    _GDRIVE_SERVICE = build("drive", "v3", credentials=creds, cache_discovery=False)
-    return _GDRIVE_SERVICE
-
-def upload_g2b_file_to_drive(url: str, fallback_name: str = "규격서.hwp") -> str:
-    folder_id = os.environ.get("GDRIVE_FOLDER_ID", "").strip()
-    if not folder_id or not url or not url.startswith("http"):
-        return url
-    if url in _GDRIVE_CACHE:
-        return _GDRIVE_CACHE[url]
-
-    try:
-        service = get_gdrive_service()
-        if not service:
-            return url
-
-        res = requests.get(url, timeout=20, verify=False)
-        res.raise_for_status()
-
-        filename = fallback_name
-        cd = res.headers.get("Content-Disposition", "")
-        if "filename*=" in cd:
-            filename = unquote(cd.split("filename*=")[-1].split("''")[-1].strip().strip('"'))
-        elif "filename=" in cd:
-            raw_name = cd.split("filename=")[-1].split(";")[0].strip().strip('"')
-            try:
-                filename = raw_name.encode("latin-1").decode("utf-8")
-            except Exception:
-                filename = unquote(raw_name)
-
-        safe_name = filename.replace("'", "\\'")
-        existing = service.files().list(
-            q=f"name = '{safe_name}' and '{folder_id}' in parents and trashed = false",
-            fields="files(id, webViewLink)",
-            pageSize=1,
-        ).execute().get("files", [])
-        if existing:
-            link = existing[0]["webViewLink"]
-            _GDRIVE_CACHE[url] = link
-            return link
-
-        mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        media = MediaIoBaseUpload(io.BytesIO(res.content), mimetype=mime_type, resumable=False)
-        meta = {"name": filename, "parents": [folder_id]}
-
-        created = service.files().create(
-            body=meta,
-            media_body=media,
-            fields="id, webViewLink",
-        ).execute()
-
-        file_id = created["id"]
-        service.permissions().create(
-            fileId=file_id,
-            body={"type": "anyone", "role": "reader"},
-        ).execute()
-
-        link = created["webViewLink"]
-        _GDRIVE_CACHE[url] = link
-        return link
-    except Exception as e:
-        print(f"[GDrive Upload Fallback] {url} -> {e}")
-        return url
 
 # ==========================================
 # [환경변수] GitHub Secrets에서 자동 로드
@@ -1014,11 +931,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
             urls = [u for u in urls if u.startswith("http")]
             if not urls:
                 return "-"
-            if len(urls) == 1:
-                return f'<a class="dl-btn" href="{html.escape(urls[0])}" target="_blank" rel="noopener">규격서1</a>'
-            links = []
-            for i, u in enumerate(urls):
-                links.append(f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>')
+            links = [f'<a class="dl-btn" href="{html.escape(u)}" target="_blank" rel="noopener">규격서{i+1}</a>' for i, u in enumerate(urls)]
             return f'<div class="spec-links">{" ".join(links)}</div>'
         if col in ("사업명", "품명/사업명", "공고명") and str(v).strip():
             title_str = str(v)
@@ -1526,10 +1439,11 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   .st-hold {{ background: var(--seg-bg); color: var(--text-sub); }}
   .st-drop {{ background: var(--seg-bg); color: var(--muted); }}
   .dl-btn {{ display: inline-block; padding: 5px 10px; background: var(--primary); color: #fff !important; text-decoration: none; border-radius: 8px; font-size: 11px; font-weight: 600; white-space: nowrap; }}
-  .spec-links {{ display: flex; gap: 4px; flex-wrap: nowrap; white-space: nowrap; align-items: center; justify-content: center; }}
-    @media (max-width: 900px) {{
-      .spec-links {{ justify-content: flex-end; flex-wrap: wrap; }}
-    }}
+.spec-links {{ display: flex; gap: 4px; flex-wrap: nowrap; white-space: nowrap; align-items: center; justify-content: flex-start; }}
+  .empty {{ text-align: center; padding: 36px; color: var(--muted); }}
+  .info-card {{ margin: 16px 22px; padding: 22px; background: var(--card); border-radius: 18px; line-height: 1.65; box-shadow: var(--shadow); }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; padding: 14px 22px; }}
+  .kpi-card {{ background: var(--card); border-radius: 16px; padding: 16px; box-shadow: var(--shadow); border-left: 4px solid var(--muted); }}
   .kpi-card.indigo {{ border-left-color: var(--indigo); }}
   .kpi-card.blue {{ border-left-color: var(--primary); }}
   .kpi-card.green {{ border-left-color: var(--green); }}
