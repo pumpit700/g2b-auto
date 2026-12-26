@@ -1763,31 +1763,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     .load-more-btn:active {{
       transform: scale(0.98);
     }}
-    .page-nums {{
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 6px;
-      max-width: 100%;
-    }}
-    .page-num-btn {{
-      min-width: 30px;
-      height: 30px;
-      padding: 0 8px;
-      border: 1px solid var(--border);
-      background: var(--card);
-      color: var(--text-sub);
-      border-radius: 8px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }}
-    .page-num-btn.active {{
-      background: var(--primary);
-      border-color: var(--primary);
-      color: #fff;
-      font-weight: 800;
-    }}
+
     .pager-info {{
       font-size: 11.5px;
       color: var(--muted);
@@ -2155,36 +2131,19 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     const loadMoreHtml = remainCnt > 0
       ? `<button type="button" class="load-more-btn" onclick="loadMoreItems()">↓ 더 보기 (${{Math.min(PAGE_SIZE, remainCnt)}}건 추가 · 남은 ${{remainCnt}}건)</button>`
       : '';
-
-    let numsHtml = '';
-    if (totalPages > 1) {{
-      for (let p = 1; p <= totalPages; p++) {{
-        const isAct = (p >= rangeStartPage && p <= rangeEndPage) ? 'active' : '';
-        numsHtml += `<button type="button" class="page-num-btn ${{isAct}}" onclick="jumpToPage(${{p}})">${{p}}</button>`;
-      }}
-      numsHtml = `<div class="page-nums">${{numsHtml}}</div>`;
-    }}
-
     const shownFrom = matchedRows.length ? startIdx + 1 : 0;
     const shownTo = Math.min(endIdx, matchedRows.length);
     pager.style.display = 'flex';
     pager.innerHTML = `
       ${{loadMoreHtml}}
-      ${{numsHtml}}
-      <div class="pager-info">${{shownFrom}}–${{shownTo}} / 총 ${{matchedRows.length}}건 (${{rangeStartPage === rangeEndPage ? rangeStartPage : rangeStartPage + '~' + rangeEndPage}} / ${{totalPages}}페이지)</div>
+      <div class="pager-info">${{shownFrom}}–${{shownTo}} / 총 ${{matchedRows.length}}건</div>
     `;
+
   }}
 
   function loadMoreItems() {{
     rangeEndPage += 1;
     applyFilter(false);
-  }}
-
-  function jumpToPage(p) {{
-    rangeStartPage = p;
-    rangeEndPage = p;
-    applyFilter(false);
-    window.scrollTo({{ top: 0, behavior: 'auto' }});
   }}
 
   function updateScrollTopBtn() {{
