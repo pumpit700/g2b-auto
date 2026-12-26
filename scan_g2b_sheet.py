@@ -897,7 +897,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     def fmt_cell(tab_name, row, col, val):
         v = clean_val(val)
         if col == "찜":
-            return "★" if is_checked_fav(v) else ""
+            return '<span class="new-badge" style="background:#34C759; margin:0;">관심</span>' if is_checked_fav(v) else ""
         if col == "진행상태":
             return status_badge_html(v)
         if col in ("전환여부", "예산변화"):
