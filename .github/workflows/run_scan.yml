@@ -27,8 +27,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install requests pandas openpyxl gspread google-auth google-generativeai holidays
-
+          pip install requests pandas openpyxl gspread google-auth google-generativeai holidays google-api-python-client
       - name: Check KST schedule (weekday vs weekend/holiday)
         id: check_time
         run: |
@@ -68,6 +67,7 @@ jobs:
       - name: Run G2B scanner
         if: steps.check_time.outputs.run == 'true'
         env:
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
