@@ -2,6 +2,12 @@ name: G2B Auto Scan (Every 30m)
 
 on:
   workflow_dispatch:
+  schedule:
+    # UTC 기준 (한국시간 KST = UTC + 9시간)
+    # 평일: 08:13~23:43 KST (30분 간격)
+    - cron: '13,43 23,0-14 * * 1-5'
+    # 주말·공휴일: 09:05~18:05 KST (1시간 간격)
+    - cron: '5 0-9 * * *'
 
 permissions:
   contents: write
@@ -21,9 +27,46 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install requests pandas openpyxl gspread google-auth google-generativeai
+          pip install requests pandas openpyxl gspread google-auth google-generativeai holidays
+
+      - name: Check KST schedule (weekday vs weekend/holiday)
+        id: check_time
+        run: |
+          python - << 'EOF'
+          import os, datetime, holidays
+
+          event = os.environ.get("GITHUB_EVENT_NAME", "")
+          if event == "workflow_dispatch":
+              print("run=true")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("run=true\n")
+              exit(0)
+
+          kst = datetime.timezone(datetime.timedelta(hours=9))
+          now = datetime.datetime.now(kst)
+          kr_holidays = holidays.KR(years=now.year)
+
+          is_holiday = now.date() in kr_holidays
+          is_weekend = now.weekday() >= 5
+          is_offday = is_weekend or is_holiday
+
+          should_run = False
+          if is_offday:
+              # 주말·공휴일·대체공휴일: 09:05~18:05 (1시간 간격)
+              if 9 <= now.hour <= 18 and now.minute < 30:
+                  should_run = True
+          else:
+              # 평일: 08:13~23:43 (30분 간격)
+              if 8 <= now.hour <= 23:
+                  should_run = True
+
+          print(f"KST={now.strftime('%Y-%m-%d %H:%M')}, offday={is_offday}, run={should_run}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"run={'true' if should_run else 'false'}\n")
+          EOF
 
       - name: Run G2B scanner
+        if: steps.check_time.outputs.run == 'true'
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -32,6 +75,7 @@ jobs:
         run: python scan_g2b_sheet.py
 
       - name: Commit & Push updated dashboard
+        if: steps.check_time.outputs.run == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
