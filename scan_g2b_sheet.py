@@ -1559,10 +1559,9 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
 </nav>
 <div class="main">
   <header>
-   <div class="header-left">
-    <button class="menu-toggle" onclick="toggleMenu()">☰</button>
-    <button class="home-btn" id="headerHomeBtn" onclick="openView('home')" title="홈으로 이동" style="display:none;">⌂ 홈</button>
-    <h1 id="pageTitle">홈</h1>
+    <div class="header-left">
+     <button class="menu-toggle" onclick="toggleMenu()">☰</button>
+     <h1 id="pageTitle" onclick="openView('home')" title="클릭하면 홈으로 이동" style="cursor:pointer;">홈</h1>
     </div>
     <div class="header-right">
         <div class="meta">마지막 갱신: {html.escape(updated_at)} (KST)<br>평일 08:13~23:43 (30분 간격) / 주말 09:05~18:05 (1시간 간격)</div>    </div>
@@ -1789,8 +1788,6 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.getElementById('view-' + name).classList.add('active');
     document.getElementById('pageTitle').textContent = titles[name] || '';
-    const hBtn = document.getElementById('headerHomeBtn');
-    if (hBtn) hBtn.style.display = (name === 'home') ? 'none' : 'inline-flex';    
     if (name === 'g2b' && typeof tabIdx === 'number') renderTab(tabIdx);
     if (name === 'calendar') renderCalendar();
     toggleMenu(false);
