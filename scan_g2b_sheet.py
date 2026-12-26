@@ -1411,6 +1411,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
   thead th {{ position: sticky; top: 0; background: var(--row-alt); color: var(--muted); font-weight: 700; padding: 11px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; z-index: 1; text-align: center; }}
   thead th.sortable {{ cursor: pointer; user-select: none; }}
   tbody td {{ padding: 10px; border-bottom: 1px solid var(--border-light); vertical-align: middle; color: var(--text); }}
+  tbody tr:nth-child(even) {{ background: var(--row-alt); }}
   tbody tr:hover {{ background: var(--row-hover); }}
   tbody tr.hl-row {{ background: rgba(255, 204, 0, 0.14) !important; }}
   .ctr {{ text-align: center; white-space: nowrap; }}
