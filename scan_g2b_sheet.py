@@ -997,7 +997,7 @@ def generate_html_dashboard(tabs_dict, updated_at, sheet_url="", watch_keywords=
         if col in ("발주/수요기관", "발주기관", "수요기관"):
             org_s = str(v).strip()
             if org_s in org_history_map:
-return f'{html.escape(org_s)}<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
+                return f'{html.escape(org_s)}<button type="button" class="org-btn" data-org="{html.escape(org_s, quote=True)}" onclick="showOrgHist(this)">이력</button>'
             return html.escape(org_s)
         if col in ("마감일시", "의견등록마감일", "마감/발주시기"):
             base = html.escape(str(v))
