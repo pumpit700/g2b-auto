@@ -18,32 +18,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install requests
-          
+          pip install --upgrade pip
+          pip install requests pandas gspread google-auth google-generativeai openpyxl
+
       - name: Rebuild dashboard from existing sheet/cache
         env:
           SKIP_API: '1'
           G2B_SKIP_API: '1'
           UI_ONLY: '1'
-        run: |
-          python scan_g2b_sheet.py
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: python scan_g2b_sheet.py
 
       - name: Commit & Push updated dashboard
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --staged --quiet; then
-            echo "변경된 파일 없음"
-          else
-            git commit -m "chore(ui): refresh dashboard only (${{ github.event.inputs.reason }})"
-            git push
-          fi
+          git add index.html
+          git diff --staged --quiet || git commit -m "Update G2B dashboard (ui-only: ${{ github.event.inputs.reason }})"
+          git push
